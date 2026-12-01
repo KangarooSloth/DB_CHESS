@@ -16,14 +16,13 @@ export default function App() {
 
   const engineRef = useRef(null);
 
-  // Initialize Stockfish Web Worker once
-  useEffect(() => {
-    const sfUrl = "https://cloudflare.com";
-    const blob = new Blob([`importScripts('${sfUrl}');`], { type: "application/javascript" });
-    const worker = new Worker(URL.createObjectURL(blob));
-    engineRef.current = worker;
-    return () => worker.terminate();
-  }, []);
+// Initialize Stockfish from your local public/ folder (works 100% offline!)
+useEffect(() => {
+  const worker = new Worker("/stockfish.js");
+  engineRef.current = worker;
+  return () => worker.terminate();
+}, []);
+
 
   const evaluateFen = (fen, depth = 11) =>
     new Promise((resolve) => {
