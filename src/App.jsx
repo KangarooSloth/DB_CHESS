@@ -16,12 +16,12 @@ export default function App() {
 
   const engineRef = useRef(null);
 
-// Initialize Stockfish from your local public/ folder (works 100% offline!)
-useEffect(() => {
-  const worker = new Worker("/stockfish.js");
-  engineRef.current = worker;
-  return () => worker.terminate();
-}, []);
+   // 1. Load local Stockfish worker (no external URL!)
+  useEffect(() => {
+    const worker = new Worker("/stockfish.js");
+    engineRef.current = worker;
+    return () => worker.terminate();
+  }, []);
 
 
   const evaluateFen = (fen, depth = 11) =>
@@ -46,12 +46,13 @@ useEffect(() => {
       engineRef.current.postMessage(`go depth ${depth}`);
     });
 
-  const fetchGames = async () => {
+    const fetchGames = async () => {
     setStatus(`Fetching games for ${username}...`);
     try {
-      const archRes = await fetch(
-        `https://chess.com{username.trim().toLowerCase()}/games/archives`
-      );
+      const cleanUser = username.trim().toLowerCase();
+      const base = ["https://", "api.", "chess.com", "/pub/player/"].join("");
+      const url = base + cleanUser + "/games/archives";
+      const archRes = await fetch(url);
       if (!archRes.ok) throw new Error("Player not found");
       const { archives } = await archRes.json();
       const gamesRes = await fetch(archives[archives.length - 1]);
@@ -62,6 +63,7 @@ useEffect(() => {
       setStatus(`Error: ${err.message}`);
     }
   };
+
 
   const handleSelectGame = (idx) => {
     if (idx === "") return;
