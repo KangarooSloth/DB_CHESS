@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { Chess } from "chess.js";
-import { Chessboard } from "react-chessboard";
+import ChesscomBar from "./components/ChesscomBar";
+import BoardPanel from "./components/BoardPanel";
+import MoveTable from "./components/MoveTable";
 
 export default function App() {
   const [username, setUsername] = useState("hikaru");
@@ -14,7 +16,7 @@ export default function App() {
 
   const engineRef = useRef(null);
 
-  // 1. Initialize Stockfish Web Worker once on mount
+  // Initialize Stockfish Web Worker once
   useEffect(() => {
     const sfUrl = "https://cloudflare.com";
     const blob = new Blob([`importScripts('${sfUrl}');`], { type: "application/javascript" });
@@ -45,11 +47,12 @@ export default function App() {
       engineRef.current.postMessage(`go depth ${depth}`);
     });
 
-  // 2. Fetch recent Chess.com games
   const fetchGames = async () => {
     setStatus(`Fetching games for ${username}...`);
     try {
-      const archRes = await fetch(`https://chess.com{username.trim().toLowerCase()}/games/archives`);
+      const archRes = await fetch(
+        `https://chess.com{username.trim().toLowerCase()}/games/archives`
+      );
       if (!archRes.ok) throw new Error("Player not found");
       const { archives } = await archRes.json();
       const gamesRes = await fetch(archives[archives.length - 1]);
@@ -61,7 +64,6 @@ export default function App() {
     }
   };
 
-  // 3. Load selected PGN into state
   const handleSelectGame = (idx) => {
     if (idx === "") return;
     const chess = new Chess();
@@ -81,7 +83,6 @@ export default function App() {
     setStatus("Game loaded! Click Analyze Game.");
   };
 
-  // 4. Run Stockfish across all moves
   const analyzeGame = async () => {
     setIsAnalyzing(true);
     engineRef.current.postMessage("uci");
@@ -99,7 +100,8 @@ export default function App() {
 
       const currentWhite = isWhite ? -after.scoreCp : after.scoreCp;
       const loss = Math.max(0, isWhite ? prevWhite - currentWhite : currentWhite - prevWhite);
-      const rating = loss >= 300 ? "Blunder" : loss >= 100 ? "Mistake" : loss >= 50 ? "Inaccuracy" : "Best";
+      const rating =
+        loss >= 300 ? "Blunder" : loss >= 100 ? "Mistake" : loss >= 50 ? "Inaccuracy" : "Best";
 
       updatedMoves[i - 1] = {
         ...updatedMoves[i - 1],
@@ -117,7 +119,6 @@ export default function App() {
     setIsAnalyzing(false);
   };
 
-  // 5. Handle free-play piece drops
   const onDrop = (sourceSquare, targetSquare) => {
     const chess = new Chess(fens[currentPly]);
     const move = chess.move({ from: sourceSquare, to: targetSquare, promotion: "q" });
@@ -129,7 +130,6 @@ export default function App() {
     return true;
   };
 
-  // Draw arrow for engine's best move on current ply
   const currentMoveInfo = movesData[currentPly - 1];
   const arrows =
     currentMoveInfo && currentMoveInfo.best && currentMoveInfo.best.length >= 4
@@ -138,67 +138,39 @@ export default function App() {
 
   return (
     <div style={{ fontFamily: "system-ui", maxWidth: 920, margin: "2rem auto", padding: "0 1rem" }}>
-      <h2>React Chess Analyser ($0 Client-Side)</h2>
-
-      <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
-        <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Chess.com username" />
-        <button onClick={fetchGames}>Load Games</button>
-        <select onChange={(e) => handleSelectGame(e.target.value)} disabled={!games.length}>
-          <option value="">-- Select a game --</option>
-          {games.map((g, i) => (
-            <option key={i} value={i}>
-              {g.white.username} ({g.white.rating}) vs {g.black.username} ({g.black.rating})
-            </option>
-          ))}
-        </select>
-        <button onClick={analyzeGame} disabled={!movesData.length || isAnalyzing}>
-          {isAnalyzing ? "Analyzing..." : "Analyze Game"}
-        </button>
-      </div>
-      <p style={{ color: "#666" }}>{status}</p>
+      <ChesscomBar
+        username={username}
+        setUsername={setUsername}
+        fetchGames={fetchGames}
+        games={games}
+        onSelectGame={handleSelectGame}
+        analyzeGame={analyzeGame}
+        canAnalyze={movesData.length > 0}
+        isAnalyzing={isAnalyzing}
+        status={status}
+      />
 
       <div style={{ display: "flex", gap: "2rem", flexWrap: "wrap" }}>
-        <div>
-          <div style={{ width: 420 }}>
-            <Chessboard position={fens[currentPly]} onPieceDrop={onDrop} customArrows={arrows} />
-          </div>
-          <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem" }}>
-            <button onClick={() => setCurrentPly(0)}>|&lt;</button>
-            <button onClick={() => setCurrentPly((p) => Math.max(0, p - 1))}>&lt; Prev</button>
-            <button onClick={() => setCurrentPly((p) => Math.min(fens.length - 1, p + 1))}>Next &gt;</button>
-            <button onClick={() => setCurrentPly(fens.length - 1)}>&gt;|</button>
-          </div>
-        </div>
+        <BoardPanel
+          fen={fens[currentPly]}
+          onDrop={onDrop}
+          arrows={arrows}
+          currentPly={currentPly}
+          totalPlies={fens.length}
+          setCurrentPly={setCurrentPly}
+        />
 
-        <div style={{ flex: 1, minWidth: 280, maxHeight: 420, overflowY: "auto" }}>
-          <p><strong>Eval:</strong> {(evalWhite / 100).toFixed(2)}</p>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ textAlign: "left", borderBottom: "1px solid #ccc" }}>
-                <th>#</th><th>Move</th><th>Eval</th><th>Best</th><th>Rating</th>
-              </tr>
-            </thead>
-            <tbody>
-              {movesData.map((m) => (
-                <tr
-                  key={m.ply}
-                  onClick={() => setCurrentPly(m.ply)}
-                  style={{
-                    cursor: "pointer",
-                    background: currentPly === m.ply ? "#e8f0fe" : "transparent",
-                  }}
-                >
-                  <td>{Math.ceil(m.ply / 2)}{m.color === "w" ? "." : "..."}</td>
-                  <td><strong>{m.san}</strong></td>
-                  <td>{m.eval ?? "-"}</td>
-                  <td>{m.best}</td>
-                  <td>{m.rating}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <MoveTable
+          movesData={movesData}
+          currentPly={currentPly}
+          onSelectMove={setCurrentPly}
+          evalWhite={evalWhite}
+        />
       </div>
+
+      <footer style={{ marginTop: "2rem", fontSize: "0.8rem", color: "#777" }}>
+        Not affiliated with Chess.com. Engine powered by Stockfish WASM.
+      </footer>
     </div>
   );
 }
