@@ -176,59 +176,70 @@ export default function BoardPanel({
         ? "M"
         : "-M"
       : (evalWhite / 100).toFixed(1);
-
   return (
-    <div className="board-card">
+    <div className="board-column">
       {detectedOpening && (
         <div
           style={{
-            background: "rgba(54, 146, 231, 0.14)",
-            border: "1px solid rgba(54, 146, 231, 0.35)",
-            borderRadius: 8,
-            padding: "0.6rem 0.85rem",
-            marginBottom: "0.85rem",
-            maxWidth: 476,
+            background: "rgba(59, 130, 246, 0.12)",
+            border: "1px solid rgba(59, 130, 246, 0.3)",
+            borderRadius: 10,
+            padding: "0.65rem 0.9rem",
+            marginLeft: 36,
           }}
         >
-          <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#4aa3f5" }}>
-            Opening Detected: {detectedOpening.name}
+          <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#60a5fa" }}>
+            {detectedOpening.name}
           </div>
-          <div style={{ fontSize: "0.82rem", color: "#d6d3cd", marginTop: 2 }}>
+          <div style={{ fontSize: "0.8rem", color: "#d1d5db", marginTop: 2 }}>
             {detectedOpening.tip}
           </div>
         </div>
       )}
 
       {isExploring && (
-        <div className="explore-alert" style={{ maxWidth: 476 }}>
+        <div
+          style={{
+            background: "rgba(245, 158, 11, 0.14)",
+            border: "1px solid rgba(245, 158, 11, 0.35)",
+            color: "#fbbf24",
+            borderRadius: 10,
+            padding: "0.55rem 0.85rem",
+            marginLeft: 36,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            fontSize: "0.84rem",
+          }}
+        >
           <span>
-            <strong>Practice Mode:</strong> {liveHint}
+            <strong>What-If:</strong> {liveHint}
           </span>
           <button
             onClick={onExitExplore}
-            style={{ background: "#d97706", padding: "0.3rem 0.65rem", fontSize: "0.8rem" }}
+            style={{ background: "#d97706", color: "#fff", border: "none", padding: "0.3rem 0.65rem", fontSize: "0.78rem" }}
           >
-            Return to Game
+            Back to Game
           </button>
         </div>
       )}
 
-      <div className="board-eval-row">
-        <div className="eval-bar" title="White bar = White winning, Black bar = Black winning">
+      <div className="board-and-bar">
+        <div className="eval-strip" title="Evaluation Bar">
           <span
-            className="eval-label"
+            className="eval-strip-num"
             style={{
               top: evalWhite >= 0 ? "auto" : 4,
               bottom: evalWhite >= 0 ? 4 : "auto",
-              color: evalWhite >= 0 ? "#161512" : "#f3f3f3",
+              color: evalWhite >= 0 ? "#121214" : "#f4f4f6",
             }}
           >
             {formattedScore}
           </span>
-          <div className="eval-fill" style={{ height: `${whitePercent}%` }} />
+          <div className="eval-strip-fill" style={{ height: `${whitePercent}%` }} />
         </div>
 
-        <div className="board-frame">
+        <div className="board-box">
           <Chessboard
             options={{
               position: fen,
@@ -249,7 +260,7 @@ export default function BoardPanel({
         </div>
       </div>
 
-      <div className="nav-controls">
+      <div className="transport-bar">
         <button
           disabled={isExploring}
           onClick={() => {
@@ -257,7 +268,7 @@ export default function BoardPanel({
             setCurrentPly(0);
           }}
         >
-          Start
+          |&lt;
         </button>
         <button
           disabled={isExploring}
@@ -266,10 +277,10 @@ export default function BoardPanel({
             setCurrentPly((p) => Math.max(0, p - 1));
           }}
         >
-          Back
+          &lt; Back
         </button>
         <button
-          className={isPlaying ? "btn-secondary" : ""}
+          className={isPlaying ? "btn-green" : ""}
           disabled={isExploring || totalPlies <= 1}
           onClick={() => setIsPlaying((playing) => !playing)}
         >
@@ -282,7 +293,7 @@ export default function BoardPanel({
             setCurrentPly((p) => Math.min(totalPlies - 1, p + 1));
           }}
         >
-          Next
+          Next &gt;
         </button>
         <button
           onClick={() =>

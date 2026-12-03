@@ -17,7 +17,7 @@ function hexToRgba(hex, alpha = 0.58) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("review");
-  const [username, setUsername] = useState("hikaru");
+  const [username, setUsername] = useState("");
   const [games, setGames] = useState([]);
   const [fens, setFens] = useState([new Chess().fen()]);
   const [movesData, setMovesData] = useState([]);
@@ -147,7 +147,7 @@ export default function App() {
     setMovesData(newMoves);
     setCurrentPly(0);
     setEvalWhite(20);
-    setStatus("Game loaded! Click '3. Check My Moves' or step through moves.");
+    setStatus("Game loaded! Click Analyze in the top right.");
   };
 
   const analyzeGame = async () => {
@@ -187,7 +187,7 @@ export default function App() {
       prevWhite = currentWhite;
     }
 
-    setStatus("Review finished! Use Back/Next or click any move to see highlights.");
+    setStatus("Review finished! Click any move to inspect.");
     setIsAnalyzing(false);
   };
 
@@ -251,7 +251,7 @@ export default function App() {
         if (expectedInfo?.from && expectedInfo?.to) {
           setDrillHintArrow([expectedInfo.from, expectedInfo.to, customColors.arrowColor]);
         }
-        setDrillMessage(`Wrong piece! ${expectedInfo.text} (follow the glowing squares!).`);
+        setDrillMessage(`Wrong piece! ${expectedInfo.text}.`);
         return false;
       }
 
@@ -354,7 +354,7 @@ export default function App() {
     : [];
 
   return (
-    <div className="app-container">
+    <div className="app-shell">
       <ChesscomBar
         username={username}
         setUsername={setUsername}
@@ -364,10 +364,9 @@ export default function App() {
         analyzeGame={analyzeGame}
         canAnalyze={movesData.length > 0}
         isAnalyzing={isAnalyzing}
-        status={status}
       />
 
-      <div className="workspace-grid">
+      <div className="stage-grid">
         <BoardPanel
           fen={displayedFen}
           onDrop={onDrop}
@@ -389,22 +388,22 @@ export default function App() {
           pieceKey={pieceKey}
         />
 
-        <div className="moves-card">
-          <div className="tab-bar">
+        <div className="coach-panel">
+          <div className="segmented-tabs">
             <button
-              className={`tab-btn ${activeTab === "review" ? "active" : ""}`}
+              className={`seg-tab ${activeTab === "review" ? "active" : ""}`}
               onClick={() => setActiveTab("review")}
             >
               Game Review
             </button>
             <button
-              className={`tab-btn ${activeTab === "openings" ? "active" : ""}`}
+              className={`seg-tab ${activeTab === "openings" ? "active" : ""}`}
               onClick={() => setActiveTab("openings")}
             >
               Openings
             </button>
             <button
-              className={`tab-btn ${activeTab === "customize" ? "active" : ""}`}
+              className={`seg-tab ${activeTab === "customize" ? "active" : ""}`}
               onClick={() => setActiveTab("customize")}
             >
               Customize
@@ -420,6 +419,8 @@ export default function App() {
                 navigateToPly(ply);
               }}
               evalWhite={evalWhite}
+              status={status}
+              isAnalyzing={isAnalyzing}
             />
           )}
 
@@ -445,8 +446,8 @@ export default function App() {
         </div>
       </div>
 
-      <footer className="footer-note">
-        Not affiliated with Chess.com. Engine powered by Stockfish WASM.
+      <footer className="footer-minimal">
+        Not affiliated with Chess.com • Powered by Stockfish WASM
       </footer>
     </div>
   );
