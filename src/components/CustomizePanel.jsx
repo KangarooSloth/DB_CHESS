@@ -7,9 +7,22 @@ export default function CustomizePanel({
   setThemeKey,
   customColors,
   setCustomColors,
+  soundEnabled,
+  setSoundEnabled,
 }) {
   return (
     <div className="customize-group">
+      <div className="customize-row">
+        <span>Sound Effects</span>
+        <button
+          className={soundEnabled ? "btn-green" : ""}
+          onClick={() => setSoundEnabled((s) => !s)}
+          style={{ padding: "0.4rem 0.9rem", minWidth: 95 }}
+        >
+          {soundEnabled ? "On" : "Muted"}
+        </button>
+      </div>
+
       <div className="customize-row">
         <span>Piece Style</span>
         <select

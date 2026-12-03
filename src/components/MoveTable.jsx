@@ -1,19 +1,37 @@
+import { useState } from "react";
+
 export default function MoveTable({
+  username,
+  setUsername,
+  fetchGames,
+  games,
+  onSelectGame,
+  analyzeGame,
+  canAnalyze,
+  isAnalyzing,
   movesData,
   currentPly,
   onSelectMove,
   evalWhite,
   status,
-  isAnalyzing,
 }) {
+  const [isFetching, setIsFetching] = useState(false);
+
+  const handleFetch = async () => {
+    if (!username.trim() || isFetching) return;
+    setIsFetching(true);
+    await fetchGames();
+    setIsFetching(false);
+  };
+
   const getCoachMessage = () => {
     if (isAnalyzing) return status;
     if (movesData.length === 0) {
-      return "Enter a Chess.com username above and click Load to review a game, or switch to the Openings tab to practice.";
+      return "Search a Chess.com player above to load recent games, or switch to Openings to practice.";
     }
     const move = movesData[currentPly - 1];
     if (!move || move.rating === "-") {
-      return "Game ready. Click the green Analyze button in the top right to review every move.";
+      return "Game loaded! Click Analyze Game above to let the coach check every move.";
     }
 
     const best = move.best;
@@ -35,7 +53,6 @@ export default function MoveTable({
     return evalWhite > 0 ? `White Ahead (+${score})` : `Black Ahead (-${score})`;
   };
 
-  // Group single plies into [White, Black] turn pairs
   const pairs = [];
   for (let i = 0; i < movesData.length; i += 2) {
     pairs.push({
@@ -46,12 +63,82 @@ export default function MoveTable({
   }
 
   return (
-    <>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {/* Compact Game Importer inside the Game Review Tab */}
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "0.9rem" }}>
+        <div
+          style={{
+            display: "flex",
+            background: "var(--bg-page)",
+            border: "1px solid var(--border)",
+            borderRadius: 9,
+            padding: 3,
+          }}
+        >
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="Chess.com username..."
+            style={{
+              flex: 1,
+              border: "none",
+              background: "transparent",
+              padding: "0.45rem 0.65rem",
+            }}
+            onKeyDown={(e) => e.key === "Enter" && handleFetch()}
+          />
+          <button
+            onClick={handleFetch}
+            disabled={!username.trim() || isFetching}
+            style={{
+              borderRadius: 6,
+              padding: "0.4rem 0.85rem",
+              background: "var(--bg-elevated)",
+              border: "none",
+            }}
+          >
+            {isFetching ? "..." : "Load"}
+          </button>
+        </div>
+
+        <div style={{ display: "flex", gap: "0.45rem" }}>
+          <select
+            onChange={(e) => onSelectGame(e.target.value)}
+            disabled={!games.length}
+            style={{ flex: 1, maxWidth: "none", padding: "0.48rem 0.65rem" }}
+          >
+            <option value="">
+              {games.length ? `Pick a game (${games.length})...` : "Select a game..."}
+            </option>
+            {games.map((g, i) => {
+              const badge =
+                g.white.result === "win" ? "1-0" : g.black.result === "win" ? "0-1" : "½-½";
+              return (
+                <option key={i} value={i}>
+                  [{badge}] {g.white.username} vs {g.black.username}
+                </option>
+              );
+            })}
+          </select>
+
+          <button
+            className="btn-green"
+            onClick={analyzeGame}
+            disabled={!canAnalyze || isAnalyzing}
+            style={{ padding: "0.48rem 0.85rem", whiteSpace: "nowrap" }}
+          >
+            {isAnalyzing ? "Checking..." : "Analyze"}
+          </button>
+        </div>
+      </div>
+
+      {/* Coach Evaluation Callout */}
       <div className="coach-callout">
         <div className="coach-callout-tag">{getEvalHeadline()}</div>
         <div className="coach-callout-msg">{getCoachMessage()}</div>
       </div>
 
+      {/* 2-Column Move Pairs */}
       <div className="pairs-scroll">
         {pairs.map((pair) => (
           <div key={pair.turn} className="move-pair-row">
@@ -79,6 +166,6 @@ export default function MoveTable({
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }

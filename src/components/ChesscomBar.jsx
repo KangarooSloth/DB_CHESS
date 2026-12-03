@@ -1,47 +1,28 @@
-export default function ChesscomBar({
-  username,
-  setUsername,
-  fetchGames,
-  games,
-  onSelectGame,
-  analyzeGame,
-  canAnalyze,
-  isAnalyzing,
-}) {
+export default function ChesscomBar({ activeTab, onToggleSettings }) {
   return (
     <nav className="navbar">
       <div className="brand">
-        <span>♟️</span>
+        <span style={{ fontSize: "1.4rem" }}>♟️</span>
         <span>Chess Coach</span>
       </div>
 
-      <div className="nav-actions">
-        <input
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder="Chess.com username"
-          style={{ width: 155 }}
-          onKeyDown={(e) => e.key === "Enter" && fetchGames()}
-        />
-        <button onClick={fetchGames}>Load</button>
-
-        <select onChange={(e) => onSelectGame(e.target.value)} disabled={!games.length}>
-          <option value="">Select a game...</option>
-          {games.map((g, i) => (
-            <option key={i} value={i}>
-              {g.white.username} vs {g.black.username}
-            </option>
-          ))}
-        </select>
-
-        <button
-          className="btn-green"
-          onClick={analyzeGame}
-          disabled={!canAnalyze || isAnalyzing}
-        >
-          {isAnalyzing ? "Checking..." : "Analyze"}
-        </button>
-      </div>
+      <button
+        onClick={onToggleSettings}
+        title="Settings & Board Appearance"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.45rem",
+          padding: "0.5rem 0.85rem",
+          borderRadius: 10,
+          background: activeTab === "settings" ? "var(--blue)" : "var(--bg-surface)",
+          color: "#fff",
+          border: "1px solid var(--border)",
+        }}
+      >
+        <span style={{ fontSize: "1.05rem" }}>⚙️</span>
+        <span style={{ fontSize: "0.84rem" }}>Settings</span>
+      </button>
     </nav>
   );
 }
