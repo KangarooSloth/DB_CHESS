@@ -27,7 +27,12 @@
 - [ ] Track the user's improvement over time.
 - [ ] Integrate the coaching system into the Coach tab.
 
----
+ Deployment
+
+- [ ] Configure Vercel for online deployment.
+- [ ] Configure environment variables.
+- [ ] Set up the database for user accounts and game history.
+- [ ] Ensure the application is accessible online.---
 
 ## Boran
 
@@ -38,12 +43,6 @@
 - [ ] Associate saved games with user accounts.
 - [ ] Implement logout functionality.
 
-### Deployment
-
-- [ ] Configure Vercel for online deployment.
-- [ ] Configure environment variables.
-- [ ] Set up the database for user accounts and game history.
-- [ ] Ensure the application is accessible online.
 
 ---
 
