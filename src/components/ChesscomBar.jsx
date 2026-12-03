@@ -13,7 +13,7 @@ export default function ChesscomBar({
     <header className="top-header">
       <div className="header-title-row">
         <h1 className="app-title">
-          ♟️ Chess Game Analyser <span className="badge-free">Stockfish Engine</span>
+          ♟️ Simple Chess Coach <span className="badge-free">Beginner Friendly</span>
         </h1>
       </div>
 
@@ -21,18 +21,18 @@ export default function ChesscomBar({
         <input
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder="Chess.com username..."
+          placeholder="1. Type Chess.com name..."
           onKeyDown={(e) => e.key === "Enter" && fetchGames()}
         />
         <button className="btn-secondary" onClick={fetchGames}>
-          Load Games
+          1. Find My Games
         </button>
 
         <select onChange={(e) => onSelectGame(e.target.value)} disabled={!games.length}>
-          <option value="">-- Select a recent game --</option>
+          <option value="">2. Pick a game from list...</option>
           {games.map((g, i) => (
             <option key={i} value={i}>
-              {g.white.username} ({g.white.rating}) vs {g.black.username} ({g.black.rating}) • {g.time_class}
+              {g.white.username} vs {g.black.username} ({g.time_class})
             </option>
           ))}
         </select>
@@ -42,7 +42,7 @@ export default function ChesscomBar({
           onClick={analyzeGame}
           disabled={!canAnalyze || isAnalyzing}
         >
-          {isAnalyzing ? "Analyzing..." : "Analyze Game"}
+          {isAnalyzing ? "Coach is Checking..." : "3. Check My Moves"}
         </button>
       </div>
 

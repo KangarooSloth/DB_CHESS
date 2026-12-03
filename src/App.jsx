@@ -3,6 +3,16 @@ import { Chess } from "chess.js";
 import ChesscomBar from "./components/ChesscomBar";
 import BoardPanel from "./components/BoardPanel";
 import MoveTable from "./components/MoveTable";
+import OpeningTrainer from "./components/OpeningTrainer";
+import { OPENINGS, detectOpening, describeMove } from "./openings";
+
+function hexToRgba(hex, alpha = 0.58) {
+  const clean = hex.replace("#", "");
+  const r = parseInt(clean.substring(0, 2), 16);
+  const g = parseInt(clean.substring(2, 4), 16);
+  const b = parseInt(clean.substring(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 export default function App() {
   const [username, setUsername] = useState("hikaru");
@@ -11,25 +21,33 @@ export default function App() {
   const [movesData, setMovesData] = useState([]);
   const [currentPly, setCurrentPly] = useState(0);
   const [evalWhite, setEvalWhite] = useState(20);
-  const [status, setStatus] = useState("Load a Chess.com game or drag pieces to play.");
+  const [status, setStatus] = useState("Load a Chess.com game, practice an opening, or drag pieces freely.");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-  // Animation & "What-If" variation exploring states
   const [isPlaying, setIsPlaying] = useState(false);
   const [exploreFen, setExploreFen] = useState(null);
   const [exploreBestMove, setExploreBestMove] = useState("");
   const [liveHint, setLiveHint] = useState("Calculating best move...");
 
+  const [activeDrill, setActiveDrill] = useState(null);
+  const [drillStep, setDrillStep] = useState(0);
+  const [drillMessage, setDrillMessage] = useState("");
+  const [drillHintArrow, setDrillHintArrow] = useState(null);
+
+  const [customColors, setCustomColors] = useState({
+    fromSquare: "#ffd43b",
+    toSquare: "#73b12c",
+    arrowColor: "#73b12c",
+  });
+
   const engineRef = useRef(null);
 
-  // 1. Initialize local Stockfish worker
   useEffect(() => {
     const worker = new Worker("/stockfish.js");
     engineRef.current = worker;
     return () => worker.terminate();
   }, []);
 
-  // 2. Auto-animate moves when "Animate" is active
   useEffect(() => {
     if (!isPlaying) return;
     const timer = setInterval(() => {
@@ -44,7 +62,6 @@ export default function App() {
     return () => clearInterval(timer);
   }, [isPlaying, fens.length]);
 
-  // Sync evaluation bar whenever user steps backward/forward through an analysed game
   useEffect(() => {
     if (exploreFen) return;
     if (currentPly === 0) {
@@ -79,7 +96,6 @@ export default function App() {
       engineRef.current.postMessage(`go depth ${depth}`);
     });
 
-  // 3. Fetch recent games from Chess.com PubAPI
   const fetchGames = async () => {
     setStatus(`Fetching games for ${username}...`);
     try {
@@ -97,11 +113,12 @@ export default function App() {
     }
   };
 
-  // 4. Load selected PGN into state
   const handleSelectGame = (idx) => {
     if (idx === "") return;
     setIsPlaying(false);
     setExploreFen(null);
+    setActiveDrill(null);
+    setDrillHintArrow(null);
 
     const chess = new Chess();
     chess.loadPgn(games[idx].pgn);
@@ -126,13 +143,12 @@ export default function App() {
     setMovesData(newMoves);
     setCurrentPly(0);
     setEvalWhite(20);
-    setStatus("Game loaded! Click Analyze Game, Animate, or drag pieces to test variations.");
+    setStatus("Game loaded! Click '3. Check My Moves' or step through moves.");
   };
-
-  // 5. Run Stockfish across all moves
   const analyzeGame = async () => {
     setIsPlaying(false);
     setExploreFen(null);
+    setActiveDrill(null);
     setIsAnalyzing(true);
     engineRef.current.postMessage("uci");
     engineRef.current.postMessage("ucinewgame");
@@ -142,7 +158,7 @@ export default function App() {
 
     for (let i = 1; i < fens.length; i++) {
       const isWhite = i % 2 === 1;
-      setStatus(`Analyzing move ${i} of ${fens.length - 1}...`);
+      setStatus(`Coach is checking move ${i} of ${fens.length - 1}...`);
 
       const before = await evaluateFen(fens[i - 1], 11);
       const after = await evaluateFen(fens[i], 11);
@@ -165,14 +181,110 @@ export default function App() {
       prevWhite = currentWhite;
     }
 
-    setStatus("Analysis complete! Drag any piece on the board to explore 'What-If' moves.");
+    setStatus("Review finished! Use Back/Next or click any move to see highlights.");
     setIsAnalyzing(false);
   };
 
-  // 6. Dragging pieces enters "What-If" mode and asks Stockfish for best move immediately
+  const handleStartDrill = (openingName) => {
+    if (!openingName) {
+      setActiveDrill(null);
+      setDrillHintArrow(null);
+      return;
+    }
+    const chosen = OPENINGS.find((o) => o.name === openingName);
+    if (!chosen) return;
+
+    setIsPlaying(false);
+    setExploreFen(null);
+    setDrillHintArrow(null);
+
+    const chess = new Chess();
+    const startFens = [chess.fen()];
+    const startMoves = [];
+    let step = 0;
+
+    if (chosen.side === "b") {
+      const firstMove = chess.move(chosen.moves[0]);
+      startFens.push(chess.fen());
+      startMoves.push({
+        ply: 1,
+        san: firstMove.san,
+        color: "w",
+        eval: null,
+        best: "-",
+        rating: "Best",
+      });
+      step = 1;
+    }
+
+    const nextHint = describeMove(chess.fen(), chosen.moves[step]);
+    setFens(startFens);
+    setMovesData(startMoves);
+    setCurrentPly(startFens.length - 1);
+    setActiveDrill(chosen);
+    setDrillStep(step);
+    setDrillMessage(`Your turn! ${nextHint.text}.`);
+  };
+
+  const handleStopDrill = () => {
+    setActiveDrill(null);
+    setDrillHintArrow(null);
+  };
+
   const onDrop = (sourceSquare, targetSquare) => {
     if (isAnalyzing) return false;
     setIsPlaying(false);
+
+    if (activeDrill) {
+      const chess = new Chess(fens[currentPly]);
+      const expectedSan = activeDrill.moves[drillStep];
+      const expectedInfo = describeMove(fens[currentPly], expectedSan);
+      const attempt = chess.move({ from: sourceSquare, to: targetSquare, promotion: "q" });
+      if (!attempt) return false;
+
+      if (attempt.san !== expectedSan) {
+        if (expectedInfo?.from && expectedInfo?.to) {
+          setDrillHintArrow([expectedInfo.from, expectedInfo.to, customColors.arrowColor]);
+        }
+        setDrillMessage(`Wrong piece! ${expectedInfo.text} (follow the glowing squares!).`);
+        return false;
+      }
+
+      setDrillHintArrow(null);
+      const nextFens = [...fens, chess.fen()];
+      const nextMoves = [
+        ...movesData,
+        { ply: nextFens.length - 1, san: attempt.san, color: attempt.color, eval: null, best: "-", rating: "Best" },
+      ];
+      let nextStep = drillStep + 1;
+
+      if (nextStep < activeDrill.moves.length) {
+        const oppMove = chess.move(activeDrill.moves[nextStep]);
+        nextFens.push(chess.fen());
+        nextMoves.push({
+          ply: nextFens.length - 1,
+          san: oppMove.san,
+          color: oppMove.color,
+          eval: null,
+          best: "-",
+          rating: "Best",
+        });
+        nextStep++;
+      }
+
+      setFens(nextFens);
+      setMovesData(nextMoves);
+      setCurrentPly(nextFens.length - 1);
+      setDrillStep(nextStep);
+
+      if (nextStep >= activeDrill.moves.length) {
+        setDrillMessage(`Nailed it! You finished the ${activeDrill.name}! ${activeDrill.tip}`);
+      } else {
+        const nextHint = describeMove(chess.fen(), activeDrill.moves[nextStep]);
+        setDrillMessage(`Nice! Next: ${nextHint.text}.`);
+      }
+      return true;
+    }
 
     const activeFen = exploreFen || fens[currentPly];
     const chess = new Chess(activeFen);
@@ -182,14 +294,16 @@ export default function App() {
     const newFen = chess.fen();
     setExploreFen(newFen);
     setExploreBestMove("");
-    setLiveHint("Stockfish thinking...");
+    setLiveHint("Coach thinking...");
 
     evaluateFen(newFen, 12).then(({ scoreCp, bestMove }) => {
       const isWhiteTurn = chess.turn() === "w";
       const whiteScore = isWhiteTurn ? scoreCp : -scoreCp;
       setEvalWhite(whiteScore);
       setExploreBestMove(bestMove);
-      setLiveHint(`Best: ${bestMove} (Eval: ${(whiteScore / 100).toFixed(2)})`);
+      setLiveHint(
+        `Best reply: ${bestMove.slice(0, 2).toUpperCase()} to ${bestMove.slice(2, 4).toUpperCase()}`
+      );
     });
 
     return true;
@@ -200,15 +314,39 @@ export default function App() {
     setExploreBestMove("");
   };
 
-  // Active board position and green best-move arrow
+  const navigateToPly = (valOrUpdater) => {
+    exitExplore();
+    setCurrentPly((prev) =>
+      typeof valOrUpdater === "function" ? valOrUpdater(prev) : valOrUpdater
+    );
+  };
+
+  const playedSanList = movesData.slice(0, currentPly).map((m) => m.san);
+  const detectedOpening = activeDrill || detectOpening(playedSanList);
+
   const displayedFen = exploreFen || fens[currentPly];
   const currentMoveInfo = movesData[currentPly - 1];
   const activeBestMove = exploreFen ? exploreBestMove : currentMoveInfo?.best;
 
-  const arrows =
-    activeBestMove && activeBestMove.length >= 4
-      ? [[activeBestMove.slice(0, 2), activeBestMove.slice(2, 4), "rgb(115, 177, 44)"]]
-      : [];
+  const drillNextInfo =
+    activeDrill && drillStep < activeDrill.moves.length
+      ? describeMove(displayedFen, activeDrill.moves[drillStep])
+      : null;
+
+  const highlightSquares = {};
+  if (drillNextInfo?.from && drillNextInfo?.to) {
+    highlightSquares[drillNextInfo.from] = { backgroundColor: hexToRgba(customColors.fromSquare, 0.6) };
+    highlightSquares[drillNextInfo.to] = { backgroundColor: hexToRgba(customColors.toSquare, 0.68) };
+  } else if (activeBestMove && activeBestMove.length >= 4) {
+    highlightSquares[activeBestMove.slice(0, 2)] = { backgroundColor: hexToRgba(customColors.fromSquare, 0.55) };
+    highlightSquares[activeBestMove.slice(2, 4)] = { backgroundColor: hexToRgba(customColors.toSquare, 0.65) };
+  }
+
+  const arrows = drillHintArrow
+    ? [[drillHintArrow[0], drillHintArrow[1], customColors.arrowColor]]
+    : activeBestMove && activeBestMove.length >= 4
+    ? [[activeBestMove.slice(0, 2), activeBestMove.slice(2, 4), customColors.arrowColor]]
+    : [];
 
   return (
     <div className="app-container">
@@ -229,30 +367,40 @@ export default function App() {
           fen={displayedFen}
           onDrop={onDrop}
           arrows={arrows}
+          highlightSquares={highlightSquares}
           currentPly={currentPly}
           totalPlies={fens.length}
-          setCurrentPly={(val) => {
-            exitExplore();
-            setCurrentPly(val);
-          }}
+          setCurrentPly={navigateToPly}
           isExploring={Boolean(exploreFen)}
           onExitExplore={exitExplore}
           liveHint={liveHint}
           isPlaying={isPlaying}
           setIsPlaying={setIsPlaying}
           evalWhite={evalWhite}
+          detectedOpening={detectedOpening}
+          forcedOrientation={activeDrill ? (activeDrill.side === "w" ? "white" : "black") : null}
+          customColors={customColors}
+          setCustomColors={setCustomColors}
         />
 
-        <MoveTable
-          movesData={movesData}
-          currentPly={currentPly}
-          onSelectMove={(ply) => {
-            exitExplore();
-            setIsPlaying(false);
-            setCurrentPly(ply);
-          }}
-          evalWhite={evalWhite}
-        />
+        <div>
+          <OpeningTrainer
+            activeDrill={activeDrill}
+            onStartDrill={handleStartDrill}
+            onStopDrill={handleStopDrill}
+            drillMessage={drillMessage}
+          />
+
+          <MoveTable
+            movesData={movesData}
+            currentPly={currentPly}
+            onSelectMove={(ply) => {
+              setIsPlaying(false);
+              navigateToPly(ply);
+            }}
+            evalWhite={evalWhite}
+          />
+        </div>
       </div>
 
       <footer className="footer-note">
