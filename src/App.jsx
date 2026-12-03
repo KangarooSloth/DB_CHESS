@@ -14,15 +14,48 @@ export default function App() {
   const [status, setStatus] = useState("Load a Chess.com game or drag pieces to play.");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
+  // Animation & "What-If" variation exploring states
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [exploreFen, setExploreFen] = useState(null);
+  const [exploreBestMove, setExploreBestMove] = useState("");
+  const [liveHint, setLiveHint] = useState("Calculating best move...");
+
   const engineRef = useRef(null);
 
-   // 1. Load local Stockfish worker (no external URL!)
+  // 1. Initialize local Stockfish worker
   useEffect(() => {
     const worker = new Worker("/stockfish.js");
     engineRef.current = worker;
     return () => worker.terminate();
   }, []);
 
+  // 2. Auto-animate moves when "Animate" is active
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = setInterval(() => {
+      setCurrentPly((prev) => {
+        if (prev >= fens.length - 1) {
+          setIsPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, 650);
+    return () => clearInterval(timer);
+  }, [isPlaying, fens.length]);
+
+  // Sync evaluation bar whenever user steps backward/forward through an analysed game
+  useEffect(() => {
+    if (exploreFen) return;
+    if (currentPly === 0) {
+      setEvalWhite(20);
+      return;
+    }
+    const moveEval = movesData[currentPly - 1]?.rawEval;
+    if (typeof moveEval === "number") {
+      setEvalWhite(moveEval);
+    }
+  }, [currentPly, movesData, exploreFen]);
 
   const evaluateFen = (fen, depth = 11) =>
     new Promise((resolve) => {
@@ -46,13 +79,13 @@ export default function App() {
       engineRef.current.postMessage(`go depth ${depth}`);
     });
 
-    const fetchGames = async () => {
+  // 3. Fetch recent games from Chess.com PubAPI
+  const fetchGames = async () => {
     setStatus(`Fetching games for ${username}...`);
     try {
       const cleanUser = username.trim().toLowerCase();
       const base = ["https://", "api.", "chess.com", "/pub/player/"].join("");
-      const url = base + cleanUser + "/games/archives";
-      const archRes = await fetch(url);
+      const archRes = await fetch(base + cleanUser + "/games/archives");
       if (!archRes.ok) throw new Error("Player not found");
       const { archives } = await archRes.json();
       const gamesRes = await fetch(archives[archives.length - 1]);
@@ -64,9 +97,12 @@ export default function App() {
     }
   };
 
-
+  // 4. Load selected PGN into state
   const handleSelectGame = (idx) => {
     if (idx === "") return;
+    setIsPlaying(false);
+    setExploreFen(null);
+
     const chess = new Chess();
     chess.loadPgn(games[idx].pgn);
 
@@ -75,16 +111,28 @@ export default function App() {
     const newMoves = chess.history({ verbose: true }).map((m, i) => {
       temp.move(m);
       newFens.push(temp.fen());
-      return { ply: i + 1, san: m.san, color: m.color, eval: null, best: "-", rating: "-" };
+      return {
+        ply: i + 1,
+        san: m.san,
+        color: m.color,
+        eval: null,
+        rawEval: null,
+        best: "-",
+        rating: "-",
+      };
     });
 
     setFens(newFens);
     setMovesData(newMoves);
     setCurrentPly(0);
-    setStatus("Game loaded! Click Analyze Game.");
+    setEvalWhite(20);
+    setStatus("Game loaded! Click Analyze Game, Animate, or drag pieces to test variations.");
   };
 
+  // 5. Run Stockfish across all moves
   const analyzeGame = async () => {
+    setIsPlaying(false);
+    setExploreFen(null);
     setIsAnalyzing(true);
     engineRef.current.postMessage("uci");
     engineRef.current.postMessage("ucinewgame");
@@ -107,6 +155,7 @@ export default function App() {
       updatedMoves[i - 1] = {
         ...updatedMoves[i - 1],
         eval: (currentWhite / 100).toFixed(2),
+        rawEval: currentWhite,
         best: before.bestMove,
         rating,
       };
@@ -116,29 +165,53 @@ export default function App() {
       prevWhite = currentWhite;
     }
 
-    setStatus("Analysis complete!");
+    setStatus("Analysis complete! Drag any piece on the board to explore 'What-If' moves.");
     setIsAnalyzing(false);
   };
 
+  // 6. Dragging pieces enters "What-If" mode and asks Stockfish for best move immediately
   const onDrop = (sourceSquare, targetSquare) => {
-    const chess = new Chess(fens[currentPly]);
+    if (isAnalyzing) return false;
+    setIsPlaying(false);
+
+    const activeFen = exploreFen || fens[currentPly];
+    const chess = new Chess(activeFen);
     const move = chess.move({ from: sourceSquare, to: targetSquare, promotion: "q" });
     if (!move) return false;
 
-    const nextFens = [...fens.slice(0, currentPly + 1), chess.fen()];
-    setFens(nextFens);
-    setCurrentPly(nextFens.length - 1);
+    const newFen = chess.fen();
+    setExploreFen(newFen);
+    setExploreBestMove("");
+    setLiveHint("Stockfish thinking...");
+
+    evaluateFen(newFen, 12).then(({ scoreCp, bestMove }) => {
+      const isWhiteTurn = chess.turn() === "w";
+      const whiteScore = isWhiteTurn ? scoreCp : -scoreCp;
+      setEvalWhite(whiteScore);
+      setExploreBestMove(bestMove);
+      setLiveHint(`Best: ${bestMove} (Eval: ${(whiteScore / 100).toFixed(2)})`);
+    });
+
     return true;
   };
 
+  const exitExplore = () => {
+    setExploreFen(null);
+    setExploreBestMove("");
+  };
+
+  // Active board position and green best-move arrow
+  const displayedFen = exploreFen || fens[currentPly];
   const currentMoveInfo = movesData[currentPly - 1];
+  const activeBestMove = exploreFen ? exploreBestMove : currentMoveInfo?.best;
+
   const arrows =
-    currentMoveInfo && currentMoveInfo.best && currentMoveInfo.best.length >= 4
-      ? [[currentMoveInfo.best.slice(0, 2), currentMoveInfo.best.slice(2, 4), "rgb(0, 180, 0)"]]
+    activeBestMove && activeBestMove.length >= 4
+      ? [[activeBestMove.slice(0, 2), activeBestMove.slice(2, 4), "rgb(115, 177, 44)"]]
       : [];
 
   return (
-    <div style={{ fontFamily: "system-ui", maxWidth: 920, margin: "2rem auto", padding: "0 1rem" }}>
+    <div className="app-container">
       <ChesscomBar
         username={username}
         setUsername={setUsername}
@@ -151,25 +224,38 @@ export default function App() {
         status={status}
       />
 
-      <div style={{ display: "flex", gap: "2rem", flexWrap: "wrap" }}>
+      <div className="workspace-grid">
         <BoardPanel
-          fen={fens[currentPly]}
+          fen={displayedFen}
           onDrop={onDrop}
           arrows={arrows}
           currentPly={currentPly}
           totalPlies={fens.length}
-          setCurrentPly={setCurrentPly}
+          setCurrentPly={(val) => {
+            exitExplore();
+            setCurrentPly(val);
+          }}
+          isExploring={Boolean(exploreFen)}
+          onExitExplore={exitExplore}
+          liveHint={liveHint}
+          isPlaying={isPlaying}
+          setIsPlaying={setIsPlaying}
+          evalWhite={evalWhite}
         />
 
         <MoveTable
           movesData={movesData}
           currentPly={currentPly}
-          onSelectMove={setCurrentPly}
+          onSelectMove={(ply) => {
+            exitExplore();
+            setIsPlaying(false);
+            setCurrentPly(ply);
+          }}
           evalWhite={evalWhite}
         />
       </div>
 
-      <footer style={{ marginTop: "2rem", fontSize: "0.8rem", color: "#777" }}>
+      <footer className="footer-note">
         Not affiliated with Chess.com. Engine powered by Stockfish WASM.
       </footer>
     </div>

@@ -1,54 +1,58 @@
 export default function MoveTable({ movesData, currentPly, onSelectMove, evalWhite }) {
-  const getRatingColor = (rating) => {
-    if (rating === "Blunder") return "#d93025";
-    if (rating === "Mistake") return "#e37400";
-    if (rating === "Inaccuracy") return "#b08800";
-    if (rating === "Best") return "#188038";
-    return "inherit";
-  };
-
   return (
-    <div style={{ flex: 1, minWidth: 280, maxHeight: 450, overflowY: "auto" }}>
-      <p style={{ marginTop: 0 }}>
-        <strong>Eval (White):</strong> {(evalWhite / 100).toFixed(2)}
-      </p>
+    <div className="moves-card">
+      <div className="moves-header">
+        <strong>Move Review</strong>
+        <span style={{ fontSize: "0.85rem", color: "#9e9b95" }}>
+          Eval: <strong style={{ color: "#f3f3f3" }}>{(evalWhite / 100).toFixed(2)}</strong>
+        </span>
+      </div>
 
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr style={{ textAlign: "left", borderBottom: "1px solid #ccc" }}>
-            <th>#</th>
-            <th>Move</th>
-            <th>Eval</th>
-            <th>Best</th>
-            <th>Rating</th>
-          </tr>
-        </thead>
-        <tbody>
-          {movesData.map((m) => (
-            <tr
-              key={m.ply}
-              onClick={() => onSelectMove(m.ply)}
-              style={{
-                cursor: "pointer",
-                background: currentPly === m.ply ? "#e8f0fe" : "transparent",
-              }}
-            >
-              <td>
-                {Math.ceil(m.ply / 2)}
-                {m.color === "w" ? "." : "..."}
-              </td>
-              <td>
-                <strong>{m.san}</strong>
-              </td>
-              <td>{m.eval ?? "-"}</td>
-              <td>{m.best}</td>
-              <td style={{ color: getRatingColor(m.rating), fontWeight: "bold" }}>
-                {m.rating}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="moves-scroll">
+        {movesData.length === 0 ? (
+          <p style={{ color: "#9e9b95", fontSize: "0.9rem", textAlign: "center", padding: "2rem 0" }}>
+            Load a game from Chess.com to see the move breakdown here.
+          </p>
+        ) : (
+          <table className="moves-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Move</th>
+                <th>Eval</th>
+                <th>Best</th>
+                <th>Rating</th>
+              </tr>
+            </thead>
+            <tbody>
+              {movesData.map((m) => (
+                <tr
+                  key={m.ply}
+                  onClick={() => onSelectMove(m.ply)}
+                  className={currentPly === m.ply ? "active-row" : ""}
+                >
+                  <td style={{ color: "#9e9b95" }}>
+                    {Math.ceil(m.ply / 2)}
+                    {m.color === "w" ? "." : "..."}
+                  </td>
+                  <td>
+                    <strong>{m.san}</strong>
+                  </td>
+                  <td style={{ fontFamily: "monospace" }}>{m.eval ?? "-"}</td>
+                  <td style={{ fontFamily: "monospace", color: "#8ce032" }}>{m.best}</td>
+                  <td>
+                    {m.rating !== "-" ? (
+                      <span className={`rating-pill rating-${m.rating}`}>{m.rating}</span>
+                    ) : (
+                      "-"
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }
