@@ -1,14 +1,14 @@
 import { useState, useEffect, useMemo } from "react";
 import { Chessboard } from "react-chessboard";
 
-const BOARD_THEMES = {
+export const BOARD_THEMES = {
   green: { name: "Tournament Green", light: "#eeeed2", dark: "#769656" },
   wood: { name: "Classic Wood", light: "#f0d9b5", dark: "#b58863" },
   blue: { name: "Ocean Blue", light: "#dee3e6", dark: "#8ca2ad" },
   dark: { name: "Midnight Slate", light: "#9ea3ab", dark: "#4b515c" },
 };
 
-const PIECE_STYLES = {
+export const PIECE_STYLES = {
   default: { name: "Classic Default", custom: false },
   emerald: {
     name: "Emerald & Ivory",
@@ -123,12 +123,10 @@ export default function BoardPanel({
   detectedOpening,
   forcedOrientation,
   customColors,
-  setCustomColors,
+  themeKey,
+  pieceKey,
 }) {
   const [boardOrientation, setBoardOrientation] = useState("white");
-  const [themeKey, setThemeKey] = useState("green");
-  const [pieceKey, setPieceKey] = useState("default");
-  const [showCustomizer, setShowCustomizer] = useState(false);
 
   useEffect(() => {
     if (forcedOrientation) {
@@ -178,6 +176,7 @@ export default function BoardPanel({
         ? "M"
         : "-M"
       : (evalWhite / 100).toFixed(1);
+
   return (
     <div className="board-card">
       {detectedOpening && (
@@ -292,103 +291,6 @@ export default function BoardPanel({
         >
           Flip
         </button>
-      </div>
-
-      <div style={{ marginTop: "0.65rem" }}>
-        <button
-          onClick={() => setShowCustomizer((s) => !s)}
-          style={{
-            width: "100%",
-            background: "#1c1a17",
-            border: "1px solid #3a3733",
-            fontSize: "0.82rem",
-            padding: "0.45rem",
-            color: "#d6d3cd",
-          }}
-        >
-          {showCustomizer ? "Hide Board & Piece Customizer" : "Customize Board, Pieces & Colors"}
-        </button>
-
-        {showCustomizer && (
-          <div
-            style={{
-              background: "#1c1a17",
-              border: "1px solid #3a3733",
-              borderRadius: 8,
-              padding: "0.8rem",
-              marginTop: "0.5rem",
-              display: "grid",
-              gap: "0.65rem",
-              fontSize: "0.84rem",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Piece Style:</span>
-              <select
-                value={pieceKey}
-                onChange={(e) => setPieceKey(e.target.value)}
-                style={{ minWidth: 175, padding: "0.35rem 0.5rem", fontSize: "0.82rem" }}
-              >
-                {Object.entries(PIECE_STYLES).map(([key, p]) => (
-                  <option key={key} value={key}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Board Theme:</span>
-              <select
-                value={themeKey}
-                onChange={(e) => setThemeKey(e.target.value)}
-                style={{ minWidth: 175, padding: "0.35rem 0.5rem", fontSize: "0.82rem" }}
-              >
-                {Object.entries(BOARD_THEMES).map(([key, t]) => (
-                  <option key={key} value={key}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>From-Square Glow:</span>
-              <input
-                type="color"
-                value={customColors.fromSquare}
-                onChange={(e) =>
-                  setCustomColors((c) => ({ ...c, fromSquare: e.target.value }))
-                }
-                style={{ width: 44, height: 28, padding: 2, cursor: "pointer" }}
-              />
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Target-Square Glow:</span>
-              <input
-                type="color"
-                value={customColors.toSquare}
-                onChange={(e) =>
-                  setCustomColors((c) => ({ ...c, toSquare: e.target.value }))
-                }
-                style={{ width: 44, height: 28, padding: 2, cursor: "pointer" }}
-              />
-            </div>
-
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>Hint Arrow Color:</span>
-              <input
-                type="color"
-                value={customColors.arrowColor}
-                onChange={(e) =>
-                  setCustomColors((c) => ({ ...c, arrowColor: e.target.value }))
-                }
-                style={{ width: 44, height: 28, padding: 2, cursor: "pointer" }}
-              />
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

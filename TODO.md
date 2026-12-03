@@ -29,7 +29,7 @@
 
  Deployment
 
-- [ ] Configure Vercel for online deployment.
+- [x] Configure Vercel for online deployment.
 - [ ] Configure environment variables.
 - [ ] Set up the database for user accounts and game history.
 - [ ] Ensure the application is accessible online.---

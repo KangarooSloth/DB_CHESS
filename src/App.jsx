@@ -4,6 +4,7 @@ import ChesscomBar from "./components/ChesscomBar";
 import BoardPanel from "./components/BoardPanel";
 import MoveTable from "./components/MoveTable";
 import OpeningTrainer from "./components/OpeningTrainer";
+import CustomizePanel from "./components/CustomizePanel";
 import { OPENINGS, detectOpening, describeMove } from "./openings";
 
 function hexToRgba(hex, alpha = 0.58) {
@@ -15,6 +16,7 @@ function hexToRgba(hex, alpha = 0.58) {
 }
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState("review");
   const [username, setUsername] = useState("hikaru");
   const [games, setGames] = useState([]);
   const [fens, setFens] = useState([new Chess().fen()]);
@@ -34,6 +36,8 @@ export default function App() {
   const [drillMessage, setDrillMessage] = useState("");
   const [drillHintArrow, setDrillHintArrow] = useState(null);
 
+  const [themeKey, setThemeKey] = useState("green");
+  const [pieceKey, setPieceKey] = useState("default");
   const [customColors, setCustomColors] = useState({
     fromSquare: "#ffd43b",
     toSquare: "#73b12c",
@@ -95,7 +99,6 @@ export default function App() {
       engineRef.current.postMessage(`position fen ${fen}`);
       engineRef.current.postMessage(`go depth ${depth}`);
     });
-
   const fetchGames = async () => {
     setStatus(`Fetching games for ${username}...`);
     try {
@@ -119,6 +122,7 @@ export default function App() {
     setExploreFen(null);
     setActiveDrill(null);
     setDrillHintArrow(null);
+    setActiveTab("review");
 
     const chess = new Chess();
     chess.loadPgn(games[idx].pgn);
@@ -145,10 +149,12 @@ export default function App() {
     setEvalWhite(20);
     setStatus("Game loaded! Click '3. Check My Moves' or step through moves.");
   };
+
   const analyzeGame = async () => {
     setIsPlaying(false);
     setExploreFen(null);
     setActiveDrill(null);
+    setActiveTab("review");
     setIsAnalyzing(true);
     engineRef.current.postMessage("uci");
     engineRef.current.postMessage("ucinewgame");
@@ -230,7 +236,6 @@ export default function App() {
     setActiveDrill(null);
     setDrillHintArrow(null);
   };
-
   const onDrop = (sourceSquare, targetSquare) => {
     if (isAnalyzing) return false;
     setIsPlaying(false);
@@ -380,26 +385,63 @@ export default function App() {
           detectedOpening={detectedOpening}
           forcedOrientation={activeDrill ? (activeDrill.side === "w" ? "white" : "black") : null}
           customColors={customColors}
-          setCustomColors={setCustomColors}
+          themeKey={themeKey}
+          pieceKey={pieceKey}
         />
 
-        <div>
-          <OpeningTrainer
-            activeDrill={activeDrill}
-            onStartDrill={handleStartDrill}
-            onStopDrill={handleStopDrill}
-            drillMessage={drillMessage}
-          />
+        <div className="moves-card">
+          <div className="tab-bar">
+            <button
+              className={`tab-btn ${activeTab === "review" ? "active" : ""}`}
+              onClick={() => setActiveTab("review")}
+            >
+              Game Review
+            </button>
+            <button
+              className={`tab-btn ${activeTab === "openings" ? "active" : ""}`}
+              onClick={() => setActiveTab("openings")}
+            >
+              Openings
+            </button>
+            <button
+              className={`tab-btn ${activeTab === "customize" ? "active" : ""}`}
+              onClick={() => setActiveTab("customize")}
+            >
+              Customize
+            </button>
+          </div>
 
-          <MoveTable
-            movesData={movesData}
-            currentPly={currentPly}
-            onSelectMove={(ply) => {
-              setIsPlaying(false);
-              navigateToPly(ply);
-            }}
-            evalWhite={evalWhite}
-          />
+          {activeTab === "review" && (
+            <MoveTable
+              movesData={movesData}
+              currentPly={currentPly}
+              onSelectMove={(ply) => {
+                setIsPlaying(false);
+                navigateToPly(ply);
+              }}
+              evalWhite={evalWhite}
+            />
+          )}
+
+          {activeTab === "openings" && (
+            <OpeningTrainer
+              activeDrill={activeDrill}
+              onStartDrill={handleStartDrill}
+              onStopDrill={handleStopDrill}
+              drillMessage={drillMessage}
+            />
+          )}
+
+          {activeTab === "customize" && (
+            <CustomizePanel
+              pieceKey={pieceKey}
+              setPieceKey={setPieceKey}
+              themeKey={themeKey}
+              setThemeKey={setThemeKey}
+              customColors={customColors}
+              setCustomColors={setCustomColors}
+            />
+          )}
         </div>
       </div>
 
