@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { Chess } from "chess.js";
 import ChesscomBar from "./components/ChesscomBar";
-import BoardPanel from "./components/BoardPanel";
+import BoardPanel, { BOARD_THEMES } from "./components/BoardPanel";
 import MoveTable from "./components/MoveTable";
 import OpeningTrainer from "./components/OpeningTrainer";
 import CustomizePanel from "./components/CustomizePanel";
-import BotPanel, { BOT_LEVELS } from "./components/BotPanel";
+import BotPanel, { getBotConfigFromElo } from "./components/BotPanel";
 import { OPENINGS, detectOpening, describeMove } from "./openings";
 import { playChessSound } from "./sounds";
 
@@ -21,6 +21,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("bot");
   const [username, setUsername] = useState("");
   const [games, setGames] = useState([]);
+  const [playersInfo, setPlayersInfo] = useState(null);
   const [fens, setFens] = useState([new Chess().fen()]);
   const [movesData, setMovesData] = useState([]);
   const [currentPly, setCurrentPly] = useState(0);
@@ -28,11 +29,13 @@ export default function App() {
   const [status, setStatus] = useState("Search a Chess.com player to load games.");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-  const [botLevelId, setBotLevelId] = useState("casual");
+  const [botElo, setBotElo] = useState(800);
   const [sideMode, setSideMode] = useState("w");
   const [playerSide, setPlayerSide] = useState("w");
+  const [isBotGameActive, setIsBotGameActive] = useState(false);
   const [isBotThinking, setIsBotThinking] = useState(false);
-  const [botStatus, setBotStatus] = useState("Your turn! Drag any white piece to start playing.");
+  const [botStatus, setBotStatus] = useState("Pick your Elo and side above, then press Start Game.");
+  const [gameResult, setGameResult] = useState(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [exploreFen, setExploreFen] = useState(null);
@@ -48,15 +51,15 @@ export default function App() {
   const [themeKey, setThemeKey] = useState("green");
   const [pieceKey, setPieceKey] = useState("default");
   const [customColors, setCustomColors] = useState({
-    fromSquare: "#ffd43b",
-    toSquare: "#73b12c",
-    arrowColor: "#73b12c",
+    fromSquare: "#f59e0b",
+    toSquare: "#0ea5e9",
+    arrowColor: "#0284c7",
   });
 
   const engineRef = useRef(null);
-
   useEffect(() => {
     const worker = new Worker("/stockfish.js");
+    worker.postMessage("uci");
     engineRef.current = worker;
     return () => worker.terminate();
   }, []);
@@ -87,10 +90,20 @@ export default function App() {
     }
   }, [currentPly, movesData, exploreFen]);
 
-  const evaluateFen = (fen, depth = 11, skill = 20) =>
+  const evaluateFen = (fen, depth = 9) =>
     new Promise((resolve) => {
       let bestMove = "";
       let scoreCp = 0;
+      let done = false;
+
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve({ scoreCp, bestMove });
+      };
+
+      const timer = setTimeout(finish, 2500);
+
       engineRef.current.onmessage = (e) => {
         const line = e.data;
         if (line.includes("score cp")) {
@@ -101,20 +114,23 @@ export default function App() {
           if (m) scoreCp = parseInt(m[1], 10) > 0 ? 10000 : -10000;
         }
         if (line.startsWith("bestmove")) {
-          bestMove = line.split(" ")[1];
-          resolve({ scoreCp, bestMove });
+          clearTimeout(timer);
+          bestMove = line.split(" ")[1] || "";
+          if (bestMove === "(none)") bestMove = "";
+          finish();
         }
       };
-      engineRef.current.postMessage(`setoption name Skill Level value ${skill}`);
+
       engineRef.current.postMessage(`position fen ${fen}`);
       engineRef.current.postMessage(`go depth ${depth}`);
     });
-  const triggerBotMove = async (currentChess, historyFens, historyMoves, levelId) => {
-    const level = BOT_LEVELS.find((l) => l.id === levelId) || BOT_LEVELS[1];
+  const triggerBotMove = async (currentChess, historyFens, historyMoves, eloValue) => {
+    const config = getBotConfigFromElo(eloValue);
     setIsBotThinking(true);
-    setBotStatus("Bot is thinking...");
+    setBotStatus(`Bot (${eloValue} Elo) is thinking...`);
 
-    const { scoreCp, bestMove } = await evaluateFen(currentChess.fen(), level.depth, level.skill);
+    engineRef.current.postMessage(`setoption name Skill Level value ${config.skill}`);
+    const { scoreCp, bestMove } = await evaluateFen(currentChess.fen(), config.depth);
 
     if (bestMove && bestMove.length >= 4) {
       const botMoveObj = currentChess.move({
@@ -148,9 +164,23 @@ export default function App() {
         setEvalWhite(whiteScore);
 
         if (currentChess.isCheckmate()) {
-          setBotStatus("Checkmate! The bot won. Pick White, 50/50 Random, or Black to rematch!");
+          setIsBotGameActive(false);
+          setBotStatus("Checkmate! The bot won.");
+          setGameResult({
+            title: "Checkmate!",
+            subtitle: `The ${eloValue} Elo bot won by checkmate.`,
+            isWin: false,
+            isDraw: false,
+          });
         } else if (currentChess.isDraw()) {
+          setIsBotGameActive(false);
           setBotStatus("Game ended in a draw!");
+          setGameResult({
+            title: "Draw Game",
+            subtitle: "Neither side could force checkmate.",
+            isWin: false,
+            isDraw: true,
+          });
         } else {
           setBotStatus(`Bot played ${botMoveObj.san}. Your turn!`);
         }
@@ -160,16 +190,24 @@ export default function App() {
     setIsBotThinking(false);
   };
 
-  const handleNewBotGame = (chosenMode = sideMode) => {
+  const handleStartBotGame = () => {
     setIsPlaying(false);
     setExploreFen(null);
     setActiveDrill(null);
     setDrillHintArrow(null);
-    setSideMode(chosenMode);
+    setGameResult(null);
 
     const resolvedSide =
-      chosenMode === "random" ? (Math.random() < 0.5 ? "w" : "b") : chosenMode;
+      sideMode === "random" ? (Math.random() < 0.5 ? "w" : "b") : sideMode;
     setPlayerSide(resolvedSide);
+    setIsBotGameActive(true);
+
+    setPlayersInfo({
+      white: resolvedSide === "w" ? "You" : `Bot (${botElo})`,
+      black: resolvedSide === "b" ? "You" : `Bot (${botElo})`,
+      reviewOrientation: resolvedSide === "w" ? "white" : "black",
+      pgnOpening: null,
+    });
 
     const chess = new Chess();
     const startFens = [chess.fen()];
@@ -179,10 +217,10 @@ export default function App() {
     setEvalWhite(20);
 
     if (resolvedSide === "b") {
-      triggerBotMove(chess, startFens, [], botLevelId);
+      triggerBotMove(chess, startFens, [], botElo);
     } else {
-      const prefix = chosenMode === "random" ? "Coin flip: You got White! " : "Your turn! ";
-      setBotStatus(`${prefix}Drag any white piece to start.`);
+      const prefix = sideMode === "random" ? "Coin flip: You are White! " : "Match started! ";
+      setBotStatus(`${prefix}Your turn to move.`);
     }
   };
 
@@ -202,16 +240,45 @@ export default function App() {
       setStatus(`Error: ${err.message}`);
     }
   };
+
   const handleSelectGame = (idx) => {
     if (idx === "") return;
     setIsPlaying(false);
     setExploreFen(null);
     setActiveDrill(null);
     setDrillHintArrow(null);
+    setGameResult(null);
+    setIsBotGameActive(false);
     setActiveTab("review");
 
+    const g = games[idx];
+    const isUserBlack = g.black.username.toLowerCase() === username.trim().toLowerCase();
+
+    // Extract exact opening & variation name from Chess.com PGN headers
+    const ecoUrlMatch = g.pgn.match(/\[ECOUrl "https:\/\/www\.chess\.com\/openings\/([^"]+)"\]/);
+    const openingHeaderMatch = g.pgn.match(/\[Opening "([^"]+)"\]/);
+    let pgnOpeningName = null;
+
+    if (ecoUrlMatch) {
+      pgnOpeningName = ecoUrlMatch[1]
+        .replace(/-/g, " ")
+        .replace(/\b\d+\..*$/, "")
+        .trim();
+    } else if (openingHeaderMatch) {
+      pgnOpeningName = openingHeaderMatch[1].trim();
+    }
+
+    setPlayersInfo({
+      white: g.white.username,
+      black: g.black.username,
+      reviewOrientation: isUserBlack ? "black" : "white",
+      pgnOpening: pgnOpeningName
+        ? { name: pgnOpeningName, tip: "Official opening & variation from this match." }
+        : null,
+    });
+
     const chess = new Chess();
-    chess.loadPgn(games[idx].pgn);
+    chess.loadPgn(g.pgn);
 
     const temp = new Chess();
     const newFens = [temp.fen()];
@@ -233,16 +300,20 @@ export default function App() {
     setMovesData(newMoves);
     setCurrentPly(0);
     setEvalWhite(20);
-    setStatus("Game loaded! Click Analyze above to review every move.");
+    setStatus("Game loaded! Click Analyze above to grade every move.");
   };
 
   const analyzeGame = async () => {
+    if (fens.length <= 1) return;
     setIsPlaying(false);
     setExploreFen(null);
     setActiveDrill(null);
+    setGameResult(null);
     setActiveTab("review");
     setIsAnalyzing(true);
-    engineRef.current.postMessage("uci");
+
+    engineRef.current.postMessage("stop");
+    engineRef.current.postMessage("setoption name Skill Level value 20");
     engineRef.current.postMessage("ucinewgame");
 
     let prevWhite = 20;
@@ -252,8 +323,8 @@ export default function App() {
       const isWhite = i % 2 === 1;
       setStatus(`Coach is checking move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 11, 20);
-      const after = await evaluateFen(fens[i], 11, 20);
+      const before = await evaluateFen(fens[i - 1], 9);
+      const after = await evaluateFen(fens[i], 9);
 
       const currentWhite = isWhite ? -after.scoreCp : after.scoreCp;
       const loss = Math.max(0, isWhite ? prevWhite - currentWhite : currentWhite - prevWhite);
@@ -273,10 +344,9 @@ export default function App() {
       prevWhite = currentWhite;
     }
 
-    setStatus("Review finished! Click any move to inspect.");
+    setStatus("Review finished! Use Next Mistake or click any move.");
     setIsAnalyzing(false);
   };
-
   const handleStartDrill = (openingName) => {
     if (!openingName) {
       setActiveDrill(null);
@@ -289,6 +359,8 @@ export default function App() {
     setIsPlaying(false);
     setExploreFen(null);
     setDrillHintArrow(null);
+    setGameResult(null);
+    setIsBotGameActive(false);
 
     const chess = new Chess();
     const startFens = [chess.fen()];
@@ -381,6 +453,10 @@ export default function App() {
     }
 
     if (activeTab === "bot") {
+      if (!isBotGameActive) {
+        setBotStatus("Press the green Start Game button first!");
+        return false;
+      }
       const chess = new Chess(fens[currentPly]);
       if (chess.turn() !== playerSide) return false;
 
@@ -399,16 +475,30 @@ export default function App() {
       setCurrentPly(nextFens.length - 1);
 
       if (chess.isCheckmate()) {
+        setIsBotGameActive(false);
         setBotStatus("Checkmate! You beat the bot!");
+        setGameResult({
+          title: "You Won!",
+          subtitle: `Checkmate against the ${botElo} Elo bot!`,
+          isWin: true,
+          isDraw: false,
+        });
         return true;
       }
       if (chess.isDraw()) {
+        setIsBotGameActive(false);
         setBotStatus("Game ended in a draw!");
+        setGameResult({
+          title: "Draw Game",
+          subtitle: "The match ended in a draw.",
+          isWin: false,
+          isDraw: true,
+        });
         return true;
       }
 
       setTimeout(() => {
-        triggerBotMove(chess, nextFens, nextMoves, botLevelId);
+        triggerBotMove(chess, nextFens, nextMoves, botElo);
       }, 250);
 
       return true;
@@ -425,7 +515,8 @@ export default function App() {
     setExploreBestMove("");
     setLiveHint("Coach thinking...");
 
-    evaluateFen(newFen, 12, 20).then(({ scoreCp, bestMove }) => {
+    engineRef.current.postMessage("setoption name Skill Level value 20");
+    evaluateFen(newFen, 10).then(({ scoreCp, bestMove }) => {
       const isWhiteTurn = chess.turn() === "w";
       const whiteScore = isWhiteTurn ? scoreCp : -scoreCp;
       setEvalWhite(whiteScore);
@@ -436,6 +527,18 @@ export default function App() {
     });
 
     return true;
+  };
+
+  const handleThemeChange = (newThemeKey) => {
+    setThemeKey(newThemeKey);
+    const preset = BOARD_THEMES[newThemeKey];
+    if (preset) {
+      setCustomColors({
+        fromSquare: preset.fromColor,
+        toSquare: preset.toColor,
+        arrowColor: preset.arrowColor,
+      });
+    }
   };
   const exitExplore = () => {
     setExploreFen(null);
@@ -454,7 +557,16 @@ export default function App() {
   };
 
   const playedSanList = movesData.slice(0, currentPly).map((m) => m.san);
-  const detectedOpening = activeDrill || detectOpening(playedSanList);
+  const allSanList = movesData.map((m) => m.san);
+  const bookMatch = detectOpening(playedSanList, allSanList);
+  const detectedOpening =
+    activeDrill ||
+    (activeTab === "review" && playersInfo?.pgnOpening
+      ? {
+          name: playersInfo.pgnOpening.name,
+          tip: bookMatch?.tip || playersInfo.pgnOpening.tip,
+        }
+      : bookMatch);
 
   const displayedFen = exploreFen || fens[currentPly];
   const currentMoveInfo = movesData[currentPly - 1];
@@ -467,11 +579,23 @@ export default function App() {
 
   const highlightSquares = {};
   if (drillNextInfo?.from && drillNextInfo?.to) {
-    highlightSquares[drillNextInfo.from] = { backgroundColor: hexToRgba(customColors.fromSquare, 0.6) };
-    highlightSquares[drillNextInfo.to] = { backgroundColor: hexToRgba(customColors.toSquare, 0.68) };
+    highlightSquares[drillNextInfo.from] = {
+      backgroundColor: hexToRgba(customColors.fromSquare, 0.55),
+      boxShadow: `inset 0 0 0 3px ${customColors.fromSquare}`,
+    };
+    highlightSquares[drillNextInfo.to] = {
+      backgroundColor: hexToRgba(customColors.toSquare, 0.6),
+      boxShadow: `inset 0 0 0 3px ${customColors.toSquare}`,
+    };
   } else if (activeTab !== "bot" && activeBestMove && activeBestMove.length >= 4) {
-    highlightSquares[activeBestMove.slice(0, 2)] = { backgroundColor: hexToRgba(customColors.fromSquare, 0.55) };
-    highlightSquares[activeBestMove.slice(2, 4)] = { backgroundColor: hexToRgba(customColors.toSquare, 0.65) };
+    highlightSquares[activeBestMove.slice(0, 2)] = {
+      backgroundColor: hexToRgba(customColors.fromSquare, 0.52),
+      boxShadow: `inset 0 0 0 3px ${customColors.fromSquare}`,
+    };
+    highlightSquares[activeBestMove.slice(2, 4)] = {
+      backgroundColor: hexToRgba(customColors.toSquare, 0.58),
+      boxShadow: `inset 0 0 0 3px ${customColors.toSquare}`,
+    };
   }
 
   const arrows = drillHintArrow
@@ -488,7 +612,7 @@ export default function App() {
     ? playerSide === "w"
       ? "white"
       : "black"
-    : null;
+    : playersInfo?.reviewOrientation || null;
 
   return (
     <div className="app-shell">
@@ -514,11 +638,14 @@ export default function App() {
           isPlaying={isPlaying}
           setIsPlaying={setIsPlaying}
           evalWhite={evalWhite}
-          detectedOpening={detectedOpening}
+          detectedOpening={null}
           forcedOrientation={forcedSide}
           customColors={customColors}
           themeKey={themeKey}
           pieceKey={pieceKey}
+          gameResult={gameResult}
+          onReviewMatch={() => analyzeGame()}
+          onPlayAgain={() => handleStartBotGame()}
         />
 
         <div className="coach-panel">
@@ -534,7 +661,7 @@ export default function App() {
                   borderBottom: "1px solid var(--border)",
                 }}
               >
-                <strong>Board & Coach Settings</strong>
+                <strong>Board &amp; Coach Settings</strong>
                 <button
                   onClick={() => setActiveTab("bot")}
                   style={{ padding: "0.35rem 0.7rem", fontSize: "0.8rem" }}
@@ -546,7 +673,7 @@ export default function App() {
                 pieceKey={pieceKey}
                 setPieceKey={setPieceKey}
                 themeKey={themeKey}
-                setThemeKey={setThemeKey}
+                setThemeKey={handleThemeChange}
                 customColors={customColors}
                 setCustomColors={setCustomColors}
                 soundEnabled={soundEnabled}
@@ -584,15 +711,18 @@ export default function App() {
 
               {activeTab === "bot" && (
                 <BotPanel
-                  botLevelId={botLevelId}
-                  setBotLevelId={setBotLevelId}
-                  playerSide={playerSide}
+                  botElo={botElo}
+                  setBotElo={setBotElo}
                   sideMode={sideMode}
-                  onNewBotGame={handleNewBotGame}
+                  setSideMode={setSideMode}
+                  playerSide={playerSide}
+                  isBotGameActive={isBotGameActive}
+                  onStartBotGame={handleStartBotGame}
                   botStatus={botStatus}
                   isBotThinking={isBotThinking}
                   movesData={movesData}
                   currentPly={currentPly}
+                  detectedOpening={detectedOpening}
                   onSelectMove={(ply) => {
                     setIsPlaying(false);
                     navigateToPly(ply);
@@ -618,6 +748,8 @@ export default function App() {
                   }}
                   evalWhite={evalWhite}
                   status={status}
+                  playersInfo={playersInfo}
+                  detectedOpening={detectedOpening}
                 />
               )}
 

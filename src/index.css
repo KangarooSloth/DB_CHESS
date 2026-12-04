@@ -329,3 +329,167 @@ button:disabled {
   font-size: 0.75rem;
   color: var(--text-dim);
 }
+
+/* Elo Range Slider */
+.elo-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: var(--bg-page);
+  border-radius: 999px;
+  outline: none;
+  border: 1px solid var(--border);
+  padding: 0;
+}
+
+.elo-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--green);
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(105, 168, 50, 0.55);
+  transition: transform 0.1s;
+}
+
+.elo-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+/* Visual King Side Selector Cards */
+.side-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.side-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.65rem 0.4rem;
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-dim);
+  transition: all 0.15s ease;
+}
+
+.side-card:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  color: var(--text-main);
+}
+
+.side-card.selected {
+  background: rgba(105, 168, 50, 0.16);
+  border-color: var(--green);
+  color: #ffffff;
+  box-shadow: 0 0 0 1px var(--green);
+}
+
+.side-icon {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.side-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+/* Checkmate / Game Over Modal Overlay on Board */
+.board-box {
+  position: relative;
+}
+
+.gameover-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(12, 12, 14, 0.78);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 30;
+  padding: 1.5rem;
+  animation: fadeIn 0.25s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.gameover-card {
+  background: var(--bg-surface);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 1.75rem 1.5rem;
+  width: 100%;
+  max-width: 320px;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+/* Fluid Micro-Interactions & Anti-Stiffness Polish */
+button, .move-chip, .side-card, .seg-tab, input, select {
+  transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:active:not(:disabled), .move-chip:active {
+  transform: scale(0.96);
+}
+
+.coach-panel > div, .customize-group {
+  animation: panelSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes panelSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Sleek Dark Scrollbars (Replaces Bulky White Browser Scrollbars) */
+.pairs-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.pairs-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pairs-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.pairs-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+/* Smooth, Modern Chessboard Arrows & Glowing Square Highlights */
+.board-box svg {
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+
+.board-box svg line,
+.board-box svg path,
+.board-box svg polygon {
+  transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Smooth transitions on highlighted squares */
+.board-box [data-square] {
+  transition: background-color 0.22s ease, box-shadow 0.22s ease;
+}

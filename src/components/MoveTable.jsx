@@ -1,5 +1,33 @@
 import { useState } from "react";
 
+const BADGE_META = {
+  Best: { symbol: "★", color: "#4ade80", bg: "rgba(74, 222, 128, 0.16)" },
+  Inaccuracy: { symbol: "?!", color: "#facc15", bg: "rgba(250, 204, 21, 0.16)" },
+  Mistake: { symbol: "?", color: "#fb923c", bg: "rgba(251, 146, 60, 0.18)" },
+  Blunder: { symbol: "??", color: "#f87171", bg: "rgba(248, 113, 113, 0.22)" },
+};
+
+function calcStats(moves, color) {
+  const sideMoves = moves.filter((m) => m.color === color && m.rating !== "-");
+  if (!sideMoves.length) return null;
+
+  const counts = { Best: 0, Inaccuracy: 0, Mistake: 0, Blunder: 0 };
+  let points = 0;
+
+  for (const m of sideMoves) {
+    counts[m.rating] = (counts[m.rating] || 0) + 1;
+    if (m.rating === "Best") points += 100;
+    else if (m.rating === "Inaccuracy") points += 72;
+    else if (m.rating === "Mistake") points += 40;
+    else if (m.rating === "Blunder") points += 10;
+  }
+
+  return {
+    accuracy: Math.round(points / sideMoves.length),
+    counts,
+  };
+}
+
 export default function MoveTable({
   username,
   setUsername,
@@ -14,6 +42,8 @@ export default function MoveTable({
   onSelectMove,
   evalWhite,
   status,
+  playersInfo,
+  detectedOpening,
 }) {
   const [isFetching, setIsFetching] = useState(false);
 
@@ -24,33 +54,48 @@ export default function MoveTable({
     setIsFetching(false);
   };
 
+  const whiteStats = calcStats(movesData, "w");
+  const blackStats = calcStats(movesData, "b");
+  const isReviewed = Boolean(whiteStats || blackStats);
+
+  const handleJumpNextMistake = () => {
+    const mistakePlies = movesData
+      .filter((m) => ["Inaccuracy", "Mistake", "Blunder"].includes(m.rating))
+      .map((m) => m.ply);
+
+    if (!mistakePlies.length) return;
+    const next = mistakePlies.find((p) => p > currentPly) || mistakePlies[0];
+    onSelectMove(next);
+  };
+
   const getCoachMessage = () => {
     if (isAnalyzing) return status;
     if (movesData.length === 0) {
-      return "Search a Chess.com player above to load recent games, or switch to Openings to practice.";
+      return "Search any Chess.com username above to load their latest matches.";
     }
     const move = movesData[currentPly - 1];
     if (!move || move.rating === "-") {
-      return "Game loaded! Click Analyze Game above to let the coach check every move.";
+      return "Click the green Analyze button above to grade every move and see Accuracy %!";
     }
 
+    const who = move.color === "w" ? "White" : "Black";
     const best = move.best;
     const arrowTip =
       best && best.length >= 4
-        ? ` Follow the highlighted squares (${best.slice(0, 2).toUpperCase()} to ${best.slice(2, 4).toUpperCase()}).`
+        ? ` Better was ${best.slice(0, 2).toUpperCase()} to ${best.slice(2, 4).toUpperCase()} (follow the arrow!).`
         : "";
 
-    if (move.rating === "Blunder") return `Big Blunder with ${move.san}.${arrowTip}`;
-    if (move.rating === "Mistake") return `Mistake with ${move.san}.${arrowTip}`;
-    if (move.rating === "Inaccuracy") return `Small slip with ${move.san}.${arrowTip}`;
-    return `Great move! ${move.san} was strong here.`;
+    if (move.rating === "Blunder") return `?? Blunder! ${who} lost major ground with ${move.san}.${arrowTip}`;
+    if (move.rating === "Mistake") return `? Mistake! ${move.san} slipped away an advantage.${arrowTip}`;
+    if (move.rating === "Inaccuracy") return `?! Slight slip with ${move.san}.${arrowTip}`;
+    return `★ Strong move! ${move.san} kept full control.`;
   };
 
   const getEvalHeadline = () => {
-    if (Math.abs(evalWhite) >= 9000) return evalWhite > 0 ? "White has Mate" : "Black has Mate";
-    if (Math.abs(evalWhite) < 40) return "Even Position (0.0)";
+    if (Math.abs(evalWhite) >= 9000) return evalWhite > 0 ? "White has Checkmate" : "Black has Checkmate";
+    if (Math.abs(evalWhite) < 40) return "Dead Even (0.0)";
     const score = (Math.abs(evalWhite) / 100).toFixed(1);
-    return evalWhite > 0 ? `White Ahead (+${score})` : `Black Ahead (-${score})`;
+    return evalWhite > 0 ? `White Winning (+${score})` : `Black Winning (-${score})`;
   };
 
   const pairs = [];
@@ -61,11 +106,9 @@ export default function MoveTable({
       black: movesData[i + 1] || null,
     });
   }
-
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-      {/* Compact Game Importer inside the Game Review Tab */}
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", marginBottom: "0.9rem" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", marginBottom: "0.75rem" }}>
         <div
           style={{
             display: "flex",
@@ -83,7 +126,7 @@ export default function MoveTable({
               flex: 1,
               border: "none",
               background: "transparent",
-              padding: "0.45rem 0.65rem",
+              padding: "0.42rem 0.65rem",
             }}
             onKeyDown={(e) => e.key === "Enter" && handleFetch()}
           />
@@ -92,7 +135,7 @@ export default function MoveTable({
             disabled={!username.trim() || isFetching}
             style={{
               borderRadius: 6,
-              padding: "0.4rem 0.85rem",
+              padding: "0.38rem 0.85rem",
               background: "var(--bg-elevated)",
               border: "none",
             }}
@@ -105,7 +148,7 @@ export default function MoveTable({
           <select
             onChange={(e) => onSelectGame(e.target.value)}
             disabled={!games.length}
-            style={{ flex: 1, maxWidth: "none", padding: "0.48rem 0.65rem" }}
+            style={{ flex: 1, maxWidth: "none", padding: "0.45rem 0.65rem" }}
           >
             <option value="">
               {games.length ? `Pick a game (${games.length})...` : "Select a game..."}
@@ -125,46 +168,150 @@ export default function MoveTable({
             className="btn-green"
             onClick={analyzeGame}
             disabled={!canAnalyze || isAnalyzing}
-            style={{ padding: "0.48rem 0.85rem", whiteSpace: "nowrap" }}
+            style={{ padding: "0.45rem 0.85rem", whiteSpace: "nowrap" }}
           >
             {isAnalyzing ? "Checking..." : "Analyze"}
           </button>
         </div>
       </div>
 
-      {/* Coach Evaluation Callout */}
-      <div className="coach-callout">
-        <div className="coach-callout-tag">{getEvalHeadline()}</div>
-        <div className="coach-callout-msg">{getCoachMessage()}</div>
+      {isReviewed && (
+        <div
+          style={{
+            background: "var(--bg-page)",
+            border: "1px solid var(--border)",
+            borderRadius: 10,
+            padding: "0.65rem 0.8rem",
+            marginBottom: "0.7rem",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: "0.65rem",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: "0.72rem", color: "var(--text-dim)", marginBottom: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              ♔ {playersInfo?.white || "White"}
+            </div>
+            <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>
+              {whiteStats?.accuracy ?? 0}% <span style={{ fontSize: "0.68rem", fontWeight: 500, color: "var(--text-dim)" }}>Accuracy</span>
+            </div>
+            <div style={{ height: 4, background: "var(--bg-elevated)", borderRadius: 99, overflow: "hidden", marginTop: 4 }}>
+              <div style={{ width: `${whiteStats?.accuracy ?? 0}%`, height: "100%", background: "#4ade80", transition: "width 0.5s ease" }} />
+            </div>
+            <div style={{ display: "flex", gap: "0.35rem", marginTop: 5, fontSize: "0.72rem", fontWeight: 700 }}>
+              <span style={{ color: "#4ade80" }}>★{whiteStats?.counts.Best || 0}</span>
+              <span style={{ color: "#facc15" }}>?!{whiteStats?.counts.Inaccuracy || 0}</span>
+              <span style={{ color: "#fb923c" }}>?{whiteStats?.counts.Mistake || 0}</span>
+              <span style={{ color: "#f87171" }}>??{whiteStats?.counts.Blunder || 0}</span>
+            </div>
+          </div>
+
+          <div style={{ borderLeft: "1px solid var(--border)", paddingLeft: "0.65rem" }}>
+            <div style={{ fontSize: "0.72rem", color: "var(--text-dim)", marginBottom: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              ♚ {playersInfo?.black || "Black"}
+            </div>
+            <div style={{ fontSize: "1.1rem", fontWeight: 800, color: "#fff" }}>
+              {blackStats?.accuracy ?? 0}% <span style={{ fontSize: "0.68rem", fontWeight: 500, color: "var(--text-dim)" }}>Accuracy</span>
+            </div>
+            <div style={{ height: 4, background: "var(--bg-elevated)", borderRadius: 99, overflow: "hidden", marginTop: 4 }}>
+              <div style={{ width: `${blackStats?.accuracy ?? 0}%`, height: "100%", background: "#60a5fa", transition: "width 0.5s ease" }} />
+            </div>
+            <div style={{ display: "flex", gap: "0.35rem", marginTop: 5, fontSize: "0.72rem", fontWeight: 700 }}>
+              <span style={{ color: "#4ade80" }}>★{blackStats?.counts.Best || 0}</span>
+              <span style={{ color: "#facc15" }}>?!{blackStats?.counts.Inaccuracy || 0}</span>
+              <span style={{ color: "#fb923c" }}>?{blackStats?.counts.Mistake || 0}</span>
+              <span style={{ color: "#f87171" }}>??{blackStats?.counts.Blunder || 0}</span>
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="coach-callout" style={{ marginBottom: "0.7rem", padding: "0.7rem 0.85rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
+          <span className="coach-callout-tag" style={{ margin: 0 }}>{getEvalHeadline()}</span>
+          {isReviewed && (
+            <button
+              onClick={handleJumpNextMistake}
+              style={{
+                padding: "0.2rem 0.55rem",
+                fontSize: "0.72rem",
+                background: "rgba(251, 146, 60, 0.18)",
+                color: "#fb923c",
+                border: "1px solid rgba(251, 146, 60, 0.35)",
+                borderRadius: 6,
+              }}
+            >
+              ⚡ Next Mistake
+            </button>
+          )}
+        </div>
+
+        {detectedOpening && (
+          <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "#60a5fa", marginBottom: 4 }}>
+            📖 {detectedOpening.name} —{" "}
+            <span style={{ fontWeight: 400, color: "var(--text-dim)" }}>{detectedOpening.tip}</span>
+          </div>
+        )}
+
+        <div className="coach-callout-msg" style={{ fontSize: "0.86rem" }}>{getCoachMessage()}</div>
       </div>
 
-      {/* 2-Column Move Pairs */}
       <div className="pairs-scroll">
-        {pairs.map((pair) => (
-          <div key={pair.turn} className="move-pair-row">
-            <span style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}>{pair.turn}.</span>
+        {pairs.map((pair) => {
+          const wMeta = BADGE_META[pair.white.rating];
+          const bMeta = pair.black ? BADGE_META[pair.black.rating] : null;
 
-            <div
-              className={`move-chip ${currentPly === pair.white.ply ? "selected" : ""}`}
-              onClick={() => onSelectMove(pair.white.ply)}
-            >
-              {pair.white.rating !== "-" && <span className={`dot dot-${pair.white.rating}`} />}
-              <span>{pair.white.san}</span>
-            </div>
+          return (
+            <div key={pair.turn} className="move-pair-row">
+              <span style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}>{pair.turn}.</span>
 
-            {pair.black ? (
               <div
-                className={`move-chip ${currentPly === pair.black.ply ? "selected" : ""}`}
-                onClick={() => onSelectMove(pair.black.ply)}
+                className={`move-chip ${currentPly === pair.white.ply ? "selected" : ""}`}
+                onClick={() => onSelectMove(pair.white.ply)}
               >
-                {pair.black.rating !== "-" && <span className={`dot dot-${pair.black.rating}`} />}
-                <span>{pair.black.san}</span>
+                <span>{pair.white.san}</span>
+                {wMeta && (
+                  <span
+                    style={{
+                      background: wMeta.bg,
+                      color: wMeta.color,
+                      fontSize: "0.7rem",
+                      fontWeight: 800,
+                      padding: "1px 5px",
+                      borderRadius: 4,
+                    }}
+                  >
+                    {wMeta.symbol}
+                  </span>
+                )}
               </div>
-            ) : (
-              <span />
-            )}
-          </div>
-        ))}
+
+              {pair.black ? (
+                <div
+                  className={`move-chip ${currentPly === pair.black.ply ? "selected" : ""}`}
+                  onClick={() => onSelectMove(pair.black.ply)}
+                >
+                  <span>{pair.black.san}</span>
+                  {bMeta && (
+                    <span
+                      style={{
+                        background: bMeta.bg,
+                        color: bMeta.color,
+                        fontSize: "0.7rem",
+                        fontWeight: 800,
+                        padding: "1px 5px",
+                        borderRadius: 4,
+                      }}
+                    >
+                      {bMeta.symbol}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span />
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

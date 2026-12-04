@@ -2,11 +2,41 @@ import { useState, useEffect, useMemo } from "react";
 import { Chessboard } from "react-chessboard";
 
 export const BOARD_THEMES = {
-  green: { name: "Tournament Green", light: "#eeeed2", dark: "#769656" },
-  wood: { name: "Classic Wood", light: "#f0d9b5", dark: "#b58863" },
-  blue: { name: "Ocean Blue", light: "#dee3e6", dark: "#8ca2ad" },
-  dark: { name: "Midnight Slate", light: "#9ea3ab", dark: "#4b515c" },
+  green: {
+    name: "Tournament Green",
+    light: "#eeeed2",
+    dark: "#769656",
+    // High-contrast electric cyan & amber so nothing blends into green!
+    fromColor: "#f59e0b",
+    toColor: "#0ea5e9",
+    arrowColor: "#0284c7",
+  },
+  wood: {
+    name: "Classic Wood",
+    light: "#f0d9b5",
+    dark: "#b58863",
+    fromColor: "#eab308",
+    toColor: "#16a34a",
+    arrowColor: "#15803d",
+  },
+  blue: {
+    name: "Ocean Blue",
+    light: "#dee3e6",
+    dark: "#8ca2ad",
+    fromColor: "#f59e0b",
+    toColor: "#10b981",
+    arrowColor: "#059669",
+  },
+  dark: {
+    name: "Midnight Slate",
+    light: "#9ea3ab",
+    dark: "#4b515c",
+    fromColor: "#fbbf24",
+    toColor: "#38bdf8",
+    arrowColor: "#38bdf8",
+  },
 };
+
 
 export const PIECE_STYLES = {
   default: { name: "Classic Default", custom: false },
@@ -105,7 +135,6 @@ function renderCustomSvgPiece(code, style) {
     </svg>
   );
 }
-
 export default function BoardPanel({
   fen,
   onDrop,
@@ -125,6 +154,9 @@ export default function BoardPanel({
   customColors,
   themeKey,
   pieceKey,
+  gameResult,
+  onReviewMatch,
+  onPlayAgain,
 }) {
   const [boardOrientation, setBoardOrientation] = useState("white");
 
@@ -178,14 +210,14 @@ export default function BoardPanel({
       : (evalWhite / 100).toFixed(1);
   return (
     <div className="board-column">
-      {detectedOpening && (
+      {isExploring && (
         <div
           style={{
             background: "rgba(59, 130, 246, 0.12)",
             border: "1px solid rgba(59, 130, 246, 0.3)",
             borderRadius: 10,
             padding: "0.65rem 0.9rem",
-            marginLeft: 36,
+            marginLeft: 38,
           }}
         >
           <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#60a5fa" }}>
@@ -205,7 +237,7 @@ export default function BoardPanel({
             color: "#fbbf24",
             borderRadius: 10,
             padding: "0.55rem 0.85rem",
-            marginLeft: 36,
+            marginLeft: 38,
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -217,7 +249,13 @@ export default function BoardPanel({
           </span>
           <button
             onClick={onExitExplore}
-            style={{ background: "#d97706", color: "#fff", border: "none", padding: "0.3rem 0.65rem", fontSize: "0.78rem" }}
+            style={{
+              background: "#d97706",
+              color: "#fff",
+              border: "none",
+              padding: "0.3rem 0.65rem",
+              fontSize: "0.78rem",
+            }}
           >
             Back to Game
           </button>
@@ -257,6 +295,38 @@ export default function BoardPanel({
               },
             }}
           />
+
+          {gameResult && (
+            <div className="gameover-overlay">
+              <div className="gameover-card">
+                <div style={{ fontSize: "2.4rem", marginBottom: "0.35rem" }}>
+                  {gameResult.isWin ? "🏆" : gameResult.isDraw ? "🤝" : "♚"}
+                </div>
+                <h3 style={{ margin: "0 0 0.35rem", fontSize: "1.3rem" }}>
+                  {gameResult.title}
+                </h3>
+                <p style={{ margin: "0 0 1.25rem", fontSize: "0.88rem", color: "var(--text-dim)" }}>
+                  {gameResult.subtitle}
+                </p>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+                  <button
+                    className="btn-green"
+                    onClick={onReviewMatch}
+                    style={{ width: "100%", padding: "0.65rem" }}
+                  >
+                    Review &amp; Analyze Game
+                  </button>
+                  <button
+                    onClick={onPlayAgain}
+                    style={{ width: "100%", padding: "0.6rem" }}
+                  >
+                    Play Again
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
