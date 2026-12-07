@@ -493,3 +493,37 @@ button:active:not(:disabled), .move-chip:active {
 .board-box [data-square] {
   transition: background-color 0.22s ease, box-shadow 0.22s ease;
 }
+/* Clean Scrollbars & Card Polish */
+.coach-panel ::-webkit-scrollbar {
+  width: 6px;
+}
+
+.coach-panel ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.coach-panel ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.coach-panel ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.coach-panel select,
+.coach-panel input[type="text"],
+.coach-panel input:not([type]) {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.coach-panel select:focus,
+.coach-panel input:focus {
+  outline: none;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+}
+
+.coach-callout {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}

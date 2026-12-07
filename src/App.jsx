@@ -12,6 +12,8 @@ import {
   describeMove,
   isBookPosition,
   pickEloWeightedVariation,
+  formatSanReadable,
+  explainOpeningStep,
 } from "./openings";
 import { explainMoveReason } from "./coachReason";
 import { playChessSound } from "./sounds";
@@ -52,6 +54,7 @@ export default function App() {
   const [activeDrill, setActiveDrill] = useState(null);
   const [drillStep, setDrillStep] = useState(0);
   const [drillMessage, setDrillMessage] = useState("");
+  const [drillWhy, setDrillWhy] = useState("");
   const [drillHintArrow, setDrillHintArrow] = useState(null);
   const [drillElo, setDrillElo] = useState(1100);
   const [drillStreak, setDrillStreak] = useState(0);
@@ -220,7 +223,7 @@ export default function App() {
             isDraw: true,
           });
         } else {
-          setBotStatus(`Bot played ${botMoveObj.san}. Your turn!`);
+          setBotStatus(`Bot played ${formatSanReadable(botMoveObj.san)}. Your turn!`);
         }
       }
     }
@@ -459,7 +462,7 @@ export default function App() {
     if (!expectedSan) return `${prefixText}Line complete!`;
     if (mode === "full" || (mode === "mixed" && revealHint)) {
       const hint = describeMove(fen, expectedSan);
-      return `${prefixText}${hint?.text || expectedSan}.`;
+      return `${prefixText}${hint?.text || formatSanReadable(expectedSan)}.`;
     }
     return `${prefixText}Your turn! Find the best ${mode === "none" ? "counter" : "continuation"} move.`;
   };
@@ -473,6 +476,7 @@ export default function App() {
     if (!openingName) {
       setActiveDrill(null);
       setDrillHintArrow(null);
+      setDrillWhy("");
       return;
     }
     const chosen = OPENINGS.find((o) => o.name === openingName);
@@ -528,7 +532,10 @@ export default function App() {
     setShowStepHint(revealFirst);
     setMovesUntilHint(getNextRandomInterval(targetElo));
 
-    const prefix = step === 1 && startMoves[0] ? `Opponent played ${startMoves[0].san}! ` : "";
+    const prefix =
+      step === 1 && startMoves[0]
+        ? `Opponent opened with ${formatSanReadable(startMoves[0].san)}! `
+        : "";
     setFens(startFens);
     setMovesData(startMoves);
     setCurrentPly(startFens.length - 1);
@@ -537,10 +544,16 @@ export default function App() {
     setDrillMessage(
       formatDrillPrompt(chess.fen(), drillSession.moves[step], supportOverride, revealFirst, prefix)
     );
+    setDrillWhy(
+      revealFirst
+        ? explainOpeningStep(chess.fen(), drillSession.moves[step])
+        : "Read the board and pick the best response—or click 💡 Hint for a strategic clue!"
+    );
   };
   const handleStopDrill = () => {
     setActiveDrill(null);
     setDrillHintArrow(null);
+    setDrillWhy("");
   };
 
   const handleRequestDrillHint = () => {
@@ -552,7 +565,8 @@ export default function App() {
     if (info?.from && info?.to) {
       setDrillHintArrow([info.from, info.to, customColors.arrowColor]);
     }
-    setDrillMessage(`💡 Hint: ${info?.text || expectedSan}.`);
+    setDrillMessage(`💡 Hint: ${info?.text || formatSanReadable(expectedSan)}.`);
+    setDrillWhy(explainOpeningStep(fenNow, expectedSan));
   };
 
   const onDrop = (sourceSquare, targetSquare) => {
@@ -560,11 +574,12 @@ export default function App() {
     setIsPlaying(false);
 
     if (activeDrill) {
-      const chess = new Chess(fens[currentPly]);
+      const fenBeforePlayer = fens[currentPly];
+      const chess = new Chess(fenBeforePlayer);
       const expectedSan = activeDrill.moves[drillStep];
       if (!expectedSan) return false;
 
-      const expectedInfo = describeMove(fens[currentPly], expectedSan);
+      const expectedInfo = describeMove(fenBeforePlayer, expectedSan);
       const attempt = chess.move({ from: sourceSquare, to: targetSquare, promotion: "q" });
       if (!attempt) return false;
 
@@ -572,17 +587,15 @@ export default function App() {
         if (expectedInfo?.from && expectedInfo?.to) {
           setDrillHintArrow([expectedInfo.from, expectedInfo.to, customColors.arrowColor]);
         }
-        if (drillSupport === "none") {
-          setDrillMessage(`Not quite! Try ${expectedSan} (${expectedInfo?.text || ""}).`);
-        } else {
-          setDrillMessage(`Wrong move! ${expectedInfo?.text || expectedSan}.`);
-        }
+        setDrillMessage(`Not quite! ${expectedInfo?.text || formatSanReadable(expectedSan)}.`);
+        setDrillWhy(explainOpeningStep(fenBeforePlayer, expectedSan));
         return false;
       }
 
       playChessSound(attempt, chess.inCheck(), chess.isCheckmate(), soundEnabled);
       setDrillHintArrow(null);
 
+      const playerMoveReason = explainOpeningStep(fenBeforePlayer, attempt.san);
       const afterPlayerFens = [...fens, chess.fen()];
       const afterPlayerMoves = [
         ...movesData,
@@ -597,19 +610,22 @@ export default function App() {
       if (nextStep >= activeDrill.moves.length) {
         setDrillStep(nextStep);
         setDrillStreak((s) => s + 1);
+        setDrillWhy(activeDrill.tip || playerMoveReason);
         if (autoNextDrill) {
           setDrillMessage(`Nailed it! ${activeDrill.tip} Rolling next counter...`);
           setTimeout(() => {
             handleStartDrill(activeDrill.name, "random", drillElo, drillSupport);
-          }, 1450);
+          }, 1600);
         } else {
-          setDrillMessage(`Nailed it! You mastered ${activeDrill.variationName}! ${activeDrill.tip}`);
+          setDrillMessage(`Nailed it! You mastered ${activeDrill.variationName}!`);
         }
         return true;
       }
 
       setDrillMessage("Opponent responding...");
+      setDrillWhy(playerMoveReason);
       setTimeout(() => {
+        const fenBeforeOpp = chess.fen();
         const oppMove = chess.move(activeDrill.moves[nextStep]);
         if (!oppMove) return;
         playChessSound(oppMove, chess.inCheck(), chess.isCheckmate(), soundEnabled);
@@ -628,13 +644,14 @@ export default function App() {
 
         if (stepAfterOpp >= activeDrill.moves.length) {
           setDrillStreak((s) => s + 1);
+          setDrillWhy(activeDrill.tip);
           if (autoNextDrill) {
             setDrillMessage(`Nailed it! ${activeDrill.tip} Rolling next counter...`);
             setTimeout(() => {
               handleStartDrill(activeDrill.name, "random", drillElo, drillSupport);
-            }, 1450);
+            }, 1600);
           } else {
-            setDrillMessage(`Nailed it! You mastered ${activeDrill.variationName}! ${activeDrill.tip}`);
+            setDrillMessage(`Nailed it! You mastered ${activeDrill.variationName}!`);
           }
         } else {
           let revealNext = drillSupport === "full";
@@ -649,7 +666,9 @@ export default function App() {
           }
           setShowStepHint(revealNext);
 
-          const prefix = `Opponent countered with ${oppMove.san}! `;
+          const oppSanText = formatSanReadable(oppMove.san);
+          const oppIdea = explainOpeningStep(fenBeforeOpp, oppMove.san);
+          const prefix = `Opponent countered with ${oppSanText}! `;
           setDrillMessage(
             formatDrillPrompt(
               chess.fen(),
@@ -658,6 +677,11 @@ export default function App() {
               revealNext,
               prefix
             )
+          );
+          setDrillWhy(
+            revealNext
+              ? explainOpeningStep(chess.fen(), activeDrill.moves[stepAfterOpp])
+              : `Opponent played ${oppSanText} (${oppIdea})`
           );
         }
       }, 320);
@@ -972,6 +996,8 @@ export default function App() {
 
               {activeTab === "openings" && (
                 <OpeningTrainer
+                  username={username}
+                  setUsername={setUsername}
                   activeDrill={activeDrill}
                   drillStep={drillStep}
                   drillStreak={drillStreak}
@@ -988,6 +1014,7 @@ export default function App() {
                   onStopDrill={handleStopDrill}
                   onRequestDrillHint={handleRequestDrillHint}
                   drillMessage={drillMessage}
+                  drillWhy={drillWhy}
                 />
               )}
             </>
