@@ -6,7 +6,13 @@ import MoveTable from "./components/MoveTable";
 import OpeningTrainer from "./components/OpeningTrainer";
 import CustomizePanel from "./components/CustomizePanel";
 import BotPanel, { getBotConfigFromElo } from "./components/BotPanel";
-import { OPENINGS, detectOpening, describeMove, isBookPosition } from "./openings";
+import {
+  OPENINGS,
+  detectOpening,
+  describeMove,
+  isBookPosition,
+  pickEloWeightedVariation,
+} from "./openings";
 import { explainMoveReason } from "./coachReason";
 import { playChessSound } from "./sounds";
 
@@ -47,6 +53,12 @@ export default function App() {
   const [drillStep, setDrillStep] = useState(0);
   const [drillMessage, setDrillMessage] = useState("");
   const [drillHintArrow, setDrillHintArrow] = useState(null);
+  const [drillElo, setDrillElo] = useState(1100);
+  const [drillStreak, setDrillStreak] = useState(0);
+  const [autoNextDrill, setAutoNextDrill] = useState(true);
+  const [drillSupport, setDrillSupport] = useState("full");
+  const [showStepHint, setShowStepHint] = useState(true);
+  const [movesUntilHint, setMovesUntilHint] = useState(2);
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [themeKey, setThemeKey] = useState("green");
@@ -327,7 +339,6 @@ export default function App() {
     setEvalWhite(20);
     setStatus("Game loaded! Click Analyze above to grade every move.");
   };
-
   const cpToWinPercent = (cp) => {
     const clamped = Math.max(-1000, Math.min(1000, cp));
     return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
@@ -379,7 +390,6 @@ export default function App() {
       const isTopChoice =
         matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 40;
 
-      // Detect "! Great Move" when #1 move is far ahead of #2 candidate and player found it
       const secondBest = before.candidates[1];
       const isOnlyGoodMove =
         playedUci === before.bestMove &&
@@ -405,11 +415,8 @@ export default function App() {
         rating = "Inaccuracy";
       }
 
-      // Convert Stockfish mate scores relative to the player who just moved
-      const mateInBefore =
-        typeof before.mateIn === "number" ? before.mateIn : null;
-      const mateInAfter =
-        typeof after.mateIn === "number" ? -after.mateIn : null;
+      const mateInBefore = typeof before.mateIn === "number" ? before.mateIn : null;
+      const mateInAfter = typeof after.mateIn === "number" ? -after.mateIn : null;
 
       const explanation = explainMoveReason({
         fenBefore: fens[i - 1],
@@ -441,7 +448,28 @@ export default function App() {
     setStatus("Review finished! Click the graph or ⚡ Next Mistake.");
     setIsAnalyzing(false);
   };
-  const handleStartDrill = (openingName) => {
+
+  const getNextRandomInterval = (elo) => {
+    if (elo < 900) return Math.floor(Math.random() * 2) + 1;
+    if (elo < 1600) return Math.floor(Math.random() * 2) + 2;
+    return 3;
+  };
+
+  const formatDrillPrompt = (fen, expectedSan, mode, revealHint, prefixText = "") => {
+    if (!expectedSan) return `${prefixText}Line complete!`;
+    if (mode === "full" || (mode === "mixed" && revealHint)) {
+      const hint = describeMove(fen, expectedSan);
+      return `${prefixText}${hint?.text || expectedSan}.`;
+    }
+    return `${prefixText}Your turn! Find the best ${mode === "none" ? "counter" : "continuation"} move.`;
+  };
+
+  const handleStartDrill = (
+    openingName,
+    variationChoice = "random",
+    targetElo = drillElo,
+    supportOverride = drillSupport
+  ) => {
     if (!openingName) {
       setActiveDrill(null);
       setDrillHintArrow(null);
@@ -449,6 +477,24 @@ export default function App() {
     }
     const chosen = OPENINGS.find((o) => o.name === openingName);
     if (!chosen) return;
+
+    const variation = chosen.variations?.length
+      ? variationChoice === "random"
+        ? pickEloWeightedVariation(chosen.variations, targetElo, activeDrill?.variationName)
+        : chosen.variations[
+            Math.max(0, Math.min(chosen.variations.length - 1, Number(variationChoice)))
+          ]
+      : { name: chosen.name, moves: chosen.moves || [], tip: chosen.tip || "" };
+
+    if (!variation || !variation.moves?.length) return;
+
+    const drillSession = {
+      name: chosen.name,
+      variationName: variation.name,
+      side: chosen.side || "w",
+      moves: variation.moves,
+      tip: variation.tip || "",
+    };
 
     setIsPlaying(false);
     setExploreFen(null);
@@ -461,33 +507,52 @@ export default function App() {
     const startMoves = [];
     let step = 0;
 
-    if (chosen.side === "b") {
-      const firstMove = chess.move(chosen.moves[0]);
-      playChessSound(firstMove, chess.inCheck(), chess.isCheckmate(), soundEnabled);
-      startFens.push(chess.fen());
-      startMoves.push({
-        ply: 1,
-        san: firstMove.san,
-        color: "w",
-        eval: null,
-        best: "-",
-        rating: "Best",
-      });
-      step = 1;
+    if (drillSession.side === "b") {
+      const firstMove = chess.move(drillSession.moves[0]);
+      if (firstMove) {
+        playChessSound(firstMove, chess.inCheck(), chess.isCheckmate(), soundEnabled);
+        startFens.push(chess.fen());
+        startMoves.push({
+          ply: 1,
+          san: firstMove.san,
+          color: "w",
+          eval: null,
+          best: "-",
+          rating: "Best",
+        });
+        step = 1;
+      }
     }
 
-    const nextHint = describeMove(chess.fen(), chosen.moves[step]);
+    const revealFirst = supportOverride === "full" || (supportOverride === "mixed" && targetElo < 1200);
+    setShowStepHint(revealFirst);
+    setMovesUntilHint(getNextRandomInterval(targetElo));
+
+    const prefix = step === 1 && startMoves[0] ? `Opponent played ${startMoves[0].san}! ` : "";
     setFens(startFens);
     setMovesData(startMoves);
     setCurrentPly(startFens.length - 1);
-    setActiveDrill(chosen);
+    setActiveDrill(drillSession);
     setDrillStep(step);
-    setDrillMessage(`Your turn! ${nextHint.text}.`);
+    setDrillMessage(
+      formatDrillPrompt(chess.fen(), drillSession.moves[step], supportOverride, revealFirst, prefix)
+    );
   };
-
   const handleStopDrill = () => {
     setActiveDrill(null);
     setDrillHintArrow(null);
+  };
+
+  const handleRequestDrillHint = () => {
+    if (!activeDrill || drillStep >= activeDrill.moves.length) return;
+    const fenNow = fens[currentPly];
+    const expectedSan = activeDrill.moves[drillStep];
+    const info = describeMove(fenNow, expectedSan);
+    setShowStepHint(true);
+    if (info?.from && info?.to) {
+      setDrillHintArrow([info.from, info.to, customColors.arrowColor]);
+    }
+    setDrillMessage(`💡 Hint: ${info?.text || expectedSan}.`);
   };
 
   const onDrop = (sourceSquare, targetSquare) => {
@@ -497,6 +562,8 @@ export default function App() {
     if (activeDrill) {
       const chess = new Chess(fens[currentPly]);
       const expectedSan = activeDrill.moves[drillStep];
+      if (!expectedSan) return false;
+
       const expectedInfo = describeMove(fens[currentPly], expectedSan);
       const attempt = chess.move({ from: sourceSquare, to: targetSquare, promotion: "q" });
       if (!attempt) return false;
@@ -505,44 +572,96 @@ export default function App() {
         if (expectedInfo?.from && expectedInfo?.to) {
           setDrillHintArrow([expectedInfo.from, expectedInfo.to, customColors.arrowColor]);
         }
-        setDrillMessage(`Wrong piece! ${expectedInfo.text}.`);
+        if (drillSupport === "none") {
+          setDrillMessage(`Not quite! Try ${expectedSan} (${expectedInfo?.text || ""}).`);
+        } else {
+          setDrillMessage(`Wrong move! ${expectedInfo?.text || expectedSan}.`);
+        }
         return false;
       }
 
       playChessSound(attempt, chess.inCheck(), chess.isCheckmate(), soundEnabled);
       setDrillHintArrow(null);
-      const nextFens = [...fens, chess.fen()];
-      const nextMoves = [
+
+      const afterPlayerFens = [...fens, chess.fen()];
+      const afterPlayerMoves = [
         ...movesData,
-        { ply: nextFens.length - 1, san: attempt.san, color: attempt.color, eval: null, best: "-", rating: "Best" },
+        { ply: afterPlayerFens.length - 1, san: attempt.san, color: attempt.color, eval: null, best: "-", rating: "Best" },
       ];
-      let nextStep = drillStep + 1;
+      const nextStep = drillStep + 1;
 
-      if (nextStep < activeDrill.moves.length) {
-        const oppMove = chess.move(activeDrill.moves[nextStep]);
-        nextFens.push(chess.fen());
-        nextMoves.push({
-          ply: nextFens.length - 1,
-          san: oppMove.san,
-          color: oppMove.color,
-          eval: null,
-          best: "-",
-          rating: "Best",
-        });
-        nextStep++;
-      }
-
-      setFens(nextFens);
-      setMovesData(nextMoves);
-      setCurrentPly(nextFens.length - 1);
-      setDrillStep(nextStep);
+      setFens(afterPlayerFens);
+      setMovesData(afterPlayerMoves);
+      setCurrentPly(afterPlayerFens.length - 1);
 
       if (nextStep >= activeDrill.moves.length) {
-        setDrillMessage(`Nailed it! You finished the ${activeDrill.name}! ${activeDrill.tip}`);
-      } else {
-        const nextHint = describeMove(chess.fen(), activeDrill.moves[nextStep]);
-        setDrillMessage(`Nice! Next: ${nextHint.text}.`);
+        setDrillStep(nextStep);
+        setDrillStreak((s) => s + 1);
+        if (autoNextDrill) {
+          setDrillMessage(`Nailed it! ${activeDrill.tip} Rolling next counter...`);
+          setTimeout(() => {
+            handleStartDrill(activeDrill.name, "random", drillElo, drillSupport);
+          }, 1450);
+        } else {
+          setDrillMessage(`Nailed it! You mastered ${activeDrill.variationName}! ${activeDrill.tip}`);
+        }
+        return true;
       }
+
+      setDrillMessage("Opponent responding...");
+      setTimeout(() => {
+        const oppMove = chess.move(activeDrill.moves[nextStep]);
+        if (!oppMove) return;
+        playChessSound(oppMove, chess.inCheck(), chess.isCheckmate(), soundEnabled);
+
+        const afterOppFens = [...afterPlayerFens, chess.fen()];
+        const afterOppMoves = [
+          ...afterPlayerMoves,
+          { ply: afterOppFens.length - 1, san: oppMove.san, color: oppMove.color, eval: null, best: "-", rating: "Best" },
+        ];
+        const stepAfterOpp = nextStep + 1;
+
+        setFens(afterOppFens);
+        setMovesData(afterOppMoves);
+        setCurrentPly(afterOppFens.length - 1);
+        setDrillStep(stepAfterOpp);
+
+        if (stepAfterOpp >= activeDrill.moves.length) {
+          setDrillStreak((s) => s + 1);
+          if (autoNextDrill) {
+            setDrillMessage(`Nailed it! ${activeDrill.tip} Rolling next counter...`);
+            setTimeout(() => {
+              handleStartDrill(activeDrill.name, "random", drillElo, drillSupport);
+            }, 1450);
+          } else {
+            setDrillMessage(`Nailed it! You mastered ${activeDrill.variationName}! ${activeDrill.tip}`);
+          }
+        } else {
+          let revealNext = drillSupport === "full";
+          if (drillSupport === "mixed") {
+            if (movesUntilHint <= 1) {
+              revealNext = true;
+              setMovesUntilHint(getNextRandomInterval(drillElo));
+            } else {
+              revealNext = false;
+              setMovesUntilHint((c) => c - 1);
+            }
+          }
+          setShowStepHint(revealNext);
+
+          const prefix = `Opponent countered with ${oppMove.san}! `;
+          setDrillMessage(
+            formatDrillPrompt(
+              chess.fen(),
+              activeDrill.moves[stepAfterOpp],
+              drillSupport,
+              revealNext,
+              prefix
+            )
+          );
+        }
+      }, 320);
+
       return true;
     }
 
@@ -622,7 +741,6 @@ export default function App() {
 
     return true;
   };
-
   const handleThemeChange = (newThemeKey) => {
     setThemeKey(newThemeKey);
     const preset = BOARD_THEMES[newThemeKey];
@@ -634,6 +752,7 @@ export default function App() {
       });
     }
   };
+
   const exitExplore = () => {
     setExploreFen(null);
     setExploreBestMove("");
@@ -666,10 +785,14 @@ export default function App() {
   const currentMoveInfo = movesData[currentPly - 1];
   const activeBestMove = exploreFen ? exploreBestMove : currentMoveInfo?.best;
 
-  const drillNextInfo =
-    activeDrill && drillStep < activeDrill.moves.length
-      ? describeMove(displayedFen, activeDrill.moves[drillStep])
-      : null;
+  const shouldHighlightDrill =
+    activeDrill &&
+    drillStep < activeDrill.moves.length &&
+    (drillSupport === "full" || (drillSupport === "mixed" && showStepHint));
+
+  const drillNextInfo = shouldHighlightDrill
+    ? describeMove(displayedFen, activeDrill.moves[drillStep])
+    : null;
 
   const highlightSquares = {};
   if (drillNextInfo?.from && drillNextInfo?.to) {
@@ -850,8 +973,20 @@ export default function App() {
               {activeTab === "openings" && (
                 <OpeningTrainer
                   activeDrill={activeDrill}
+                  drillStep={drillStep}
+                  drillStreak={drillStreak}
+                  drillElo={drillElo}
+                  setDrillElo={setDrillElo}
+                  drillSupport={drillSupport}
+                  setDrillSupport={(mode) => {
+                    setDrillSupport(mode);
+                    setShowStepHint(mode === "full");
+                  }}
+                  autoNextDrill={autoNextDrill}
+                  setAutoNextDrill={setAutoNextDrill}
                   onStartDrill={handleStartDrill}
                   onStopDrill={handleStopDrill}
+                  onRequestDrillHint={handleRequestDrillHint}
                   drillMessage={drillMessage}
                 />
               )}
