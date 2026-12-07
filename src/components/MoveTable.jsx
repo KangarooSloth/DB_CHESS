@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 const BADGE_META = {
+  Book: { symbol: "📖", color: "#60a5fa", bg: "rgba(96, 165, 250, 0.16)" },
   Best: { symbol: "★", color: "#4ade80", bg: "rgba(74, 222, 128, 0.16)" },
   Inaccuracy: { symbol: "?!", color: "#facc15", bg: "rgba(250, 204, 21, 0.16)" },
   Mistake: { symbol: "?", color: "#fb923c", bg: "rgba(251, 146, 60, 0.18)" },
@@ -15,6 +16,11 @@ function calcStats(moves, color) {
   let points = 0;
 
   for (const m of sideMoves) {
+    if (m.rating === "Book") {
+      counts.Best += 1;
+      points += 100;
+      continue;
+    }
     counts[m.rating] = (counts[m.rating] || 0) + 1;
     if (m.rating === "Best") points += 100;
     else if (m.rating === "Inaccuracy") points += 72;
@@ -78,6 +84,18 @@ export default function MoveTable({
       return "Click the green Analyze button above to grade every move and see Accuracy %!";
     }
 
+    const phaseTag = move.phase ? `[${move.phase}] ` : "";
+
+    if (move.rating === "Book") {
+      return `📖 Theory move! ${move.san} is standard opening play.`;
+    }
+    if (move.rating === "Best") {
+      if (move.phase === "Endgame") {
+        return `★ ${phaseTag}Clean endgame technique with ${move.san}!`;
+      }
+      return `★ ${phaseTag}Strong move! ${move.san} is among the top choices here.`;
+    }
+
     const who = move.color === "w" ? "White" : "Black";
     const best = move.best;
     const arrowTip =
@@ -85,10 +103,9 @@ export default function MoveTable({
         ? ` Better was ${best.slice(0, 2).toUpperCase()} to ${best.slice(2, 4).toUpperCase()} (follow the arrow!).`
         : "";
 
-    if (move.rating === "Blunder") return `?? Blunder! ${who} lost major ground with ${move.san}.${arrowTip}`;
-    if (move.rating === "Mistake") return `? Mistake! ${move.san} slipped away an advantage.${arrowTip}`;
-    if (move.rating === "Inaccuracy") return `?! Slight slip with ${move.san}.${arrowTip}`;
-    return `★ Strong move! ${move.san} kept full control.`;
+    if (move.rating === "Blunder") return `?? ${phaseTag}Blunder! ${who} lost major winning chances with ${move.san}.${arrowTip}`;
+    if (move.rating === "Mistake") return `? ${phaseTag}Mistake! ${move.san} let some advantage slip.${arrowTip}`;
+    return `?! ${phaseTag}Slight inaccuracy with ${move.san}.${arrowTip}`;
   };
 
   const getEvalHeadline = () => {

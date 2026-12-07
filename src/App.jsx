@@ -6,7 +6,7 @@ import MoveTable from "./components/MoveTable";
 import OpeningTrainer from "./components/OpeningTrainer";
 import CustomizePanel from "./components/CustomizePanel";
 import BotPanel, { getBotConfigFromElo } from "./components/BotPanel";
-import { OPENINGS, detectOpening, describeMove } from "./openings";
+import { OPENINGS, detectOpening, describeMove, isBookPosition } from "./openings";
 import { playChessSound } from "./sounds";
 
 function hexToRgba(hex, alpha = 0.58) {
@@ -90,29 +90,46 @@ export default function App() {
     }
   }, [currentPly, movesData, exploreFen]);
 
-  const evaluateFen = (fen, depth = 9) =>
+  const evaluateFen = (fen, depth = 10, multiPv = 1) =>
     new Promise((resolve) => {
       let bestMove = "";
       let scoreCp = 0;
+      const topMoves = {};
       let done = false;
 
       const finish = () => {
         if (done) return;
         done = true;
-        resolve({ scoreCp, bestMove });
+        const candidates = Object.values(topMoves);
+        resolve({ scoreCp, bestMove, candidates });
       };
 
-      const timer = setTimeout(finish, 2500);
+      const timer = setTimeout(finish, 2800);
 
       engineRef.current.onmessage = (e) => {
         const line = e.data;
-        if (line.includes("score cp")) {
-          const m = line.match(/score cp (-?\d+)/);
-          if (m) scoreCp = parseInt(m[1], 10);
-        } else if (line.includes("score mate")) {
-          const m = line.match(/score mate (-?\d+)/);
-          if (m) scoreCp = parseInt(m[1], 10) > 0 ? 10000 : -10000;
+        if (line.includes("score cp") || line.includes("score mate")) {
+          const pvMatch = line.match(/multipv (\d+)/);
+          const pvIdx = pvMatch ? parseInt(pvMatch[1], 10) : 1;
+
+          let cp = 0;
+          if (line.includes("score cp")) {
+            const m = line.match(/score cp (-?\d+)/);
+            if (m) cp = parseInt(m[1], 10);
+          } else if (line.includes("score mate")) {
+            const m = line.match(/score mate (-?\d+)/);
+            if (m) cp = parseInt(m[1], 10) > 0 ? 10000 : -10000;
+          }
+
+          const moveMatch = line.match(/ pv ([a-h][1-8][a-h][1-8][qrbn]?)/);
+          if (moveMatch) {
+            topMoves[pvIdx] = { uci: moveMatch[1], cp };
+          }
+          if (pvIdx === 1) {
+            scoreCp = cp;
+          }
         }
+
         if (line.startsWith("bestmove")) {
           clearTimeout(timer);
           bestMove = line.split(" ")[1] || "";
@@ -121,6 +138,7 @@ export default function App() {
         }
       };
 
+      engineRef.current.postMessage(`setoption name MultiPV value ${multiPv}`);
       engineRef.current.postMessage(`position fen ${fen}`);
       engineRef.current.postMessage(`go depth ${depth}`);
     });
@@ -130,7 +148,7 @@ export default function App() {
     setBotStatus(`Bot (${eloValue} Elo) is thinking...`);
 
     engineRef.current.postMessage(`setoption name Skill Level value ${config.skill}`);
-    const { scoreCp, bestMove } = await evaluateFen(currentChess.fen(), config.depth);
+    const { scoreCp, bestMove } = await evaluateFen(currentChess.fen(), config.depth, 1);
 
     if (bestMove && bestMove.length >= 4) {
       const botMoveObj = currentChess.move({
@@ -254,7 +272,6 @@ export default function App() {
     const g = games[idx];
     const isUserBlack = g.black.username.toLowerCase() === username.trim().toLowerCase();
 
-    // Extract exact opening & variation name from Chess.com PGN headers
     const ecoUrlMatch = g.pgn.match(/\[ECOUrl "https:\/\/www\.chess\.com\/openings\/([^"]+)"\]/);
     const openingHeaderMatch = g.pgn.match(/\[Opening "([^"]+)"\]/);
     let pgnOpeningName = null;
@@ -303,6 +320,18 @@ export default function App() {
     setStatus("Game loaded! Click Analyze above to grade every move.");
   };
 
+  const cpToWinPercent = (cp) => {
+    const clamped = Math.max(-1000, Math.min(1000, cp));
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
+  };
+
+  const getGamePhase = (fen) => {
+    const boardPart = fen.split(" ")[0];
+    const majorMinor = (boardPart.match(/[qrbnQRBN]/g) || []).length;
+    if (majorMinor <= 6) return "Endgame";
+    return "Middlegame";
+  };
+
   const analyzeGame = async () => {
     if (fens.length <= 1) return;
     setIsPlaying(false);
@@ -319,24 +348,53 @@ export default function App() {
     let prevWhite = 20;
     const updatedMoves = [...movesData];
 
+    const uciTracker = new Chess();
+    const playedUcis = movesData.map((m) => {
+      const mv = uciTracker.move(m.san);
+      return mv ? `${mv.from}${mv.to}${mv.promotion || ""}` : "";
+    });
+
     for (let i = 1; i < fens.length; i++) {
       const isWhite = i % 2 === 1;
       setStatus(`Coach is checking move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 9);
-      const after = await evaluateFen(fens[i], 9);
+      const before = await evaluateFen(fens[i - 1], 10, 3);
+      const after = await evaluateFen(fens[i], 10, 1);
 
       const currentWhite = isWhite ? -after.scoreCp : after.scoreCp;
-      const loss = Math.max(0, isWhite ? prevWhite - currentWhite : currentWhite - prevWhite);
-      const rating =
-        loss >= 300 ? "Blunder" : loss >= 100 ? "Mistake" : loss >= 50 ? "Inaccuracy" : "Best";
+      const sanPrefix = movesData.slice(0, i).map((m) => m.san);
+      const inBook = isBookPosition(sanPrefix);
+      const phase = inBook ? "Opening" : getGamePhase(fens[i]);
+
+      const playedUci = playedUcis[i - 1];
+      const matchedCandidate = before.candidates.find((c) => c.uci === playedUci);
+      const isTopChoice =
+        matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 45;
+
+      const winBefore = cpToWinPercent(isWhite ? prevWhite : -prevWhite);
+      const winAfter = cpToWinPercent(isWhite ? currentWhite : -currentWhite);
+      const winLoss = Math.max(0, winBefore - winAfter);
+
+      let rating = "Best";
+      if (inBook) {
+        rating = "Book";
+      } else if (isTopChoice || winLoss < 5) {
+        rating = "Best";
+      } else if (winLoss >= 20) {
+        rating = "Blunder";
+      } else if (winLoss >= 10) {
+        rating = "Mistake";
+      } else {
+        rating = "Inaccuracy";
+      }
 
       updatedMoves[i - 1] = {
         ...updatedMoves[i - 1],
         eval: (currentWhite / 100).toFixed(2),
         rawEval: currentWhite,
-        best: before.bestMove,
+        best: rating === "Book" || rating === "Best" ? "" : before.bestMove,
         rating,
+        phase,
       };
 
       setMovesData([...updatedMoves]);
@@ -344,6 +402,7 @@ export default function App() {
       prevWhite = currentWhite;
     }
 
+    engineRef.current.postMessage("setoption name MultiPV value 1");
     setStatus("Review finished! Use Next Mistake or click any move.");
     setIsAnalyzing(false);
   };
@@ -516,7 +575,7 @@ export default function App() {
     setLiveHint("Coach thinking...");
 
     engineRef.current.postMessage("setoption name Skill Level value 20");
-    evaluateFen(newFen, 10).then(({ scoreCp, bestMove }) => {
+    evaluateFen(newFen, 10, 1).then(({ scoreCp, bestMove }) => {
       const isWhiteTurn = chess.turn() === "w";
       const whiteScore = isWhiteTurn ? scoreCp : -scoreCp;
       setEvalWhite(whiteScore);
