@@ -24,7 +24,7 @@ function mapToRecommendedDrill(openingName, userColor) {
       ? "Italian Game (King's Pawn)"
       : "Counter: French Defense (vs Pawn to E4)";
   }
-  if (lower.includes("nimzo-larsen") || lower.includes("larsen")) {
+  if (lower.includes("nimzo-larsen") || lower.includes("nimzowitsch") || lower.includes("larsen")) {
     return userColor === "w"
       ? "Nimzo-Larsen Attack (Pawn to B3)"
       : "Counter: Nimzo-Larsen (vs Pawn to B3)";
@@ -46,6 +46,7 @@ function mapToRecommendedDrill(openingName, userColor) {
   }
   if (
     lower.includes("queen's gambit") ||
+    lower.includes("queens gambit") ||
     lower.includes("slav") ||
     lower.includes("albin")
   ) {
@@ -95,13 +96,17 @@ export async function scanUserOpeningWeaknesses(username) {
   const { archives } = await archRes.json();
   if (!archives?.length) throw new Error("No games found for this player.");
 
-  const gamesRes = await fetch(archives[archives.length - 1]);
-  const data = await gamesRes.json();
-  const recentGames = (data.games || []).slice(-30);
+  // Pull from up to the last 2 monthly archives so both White & Black games are well covered
+  const urlsToFetch = archives.slice(-2);
+  const archiveDatas = await Promise.all(
+    urlsToFetch.map((u) => fetch(u).then((r) => (r.ok ? r.json() : { games: [] })))
+  );
+  const combinedGames = archiveDatas.flatMap((d) => d.games || []).slice(-50);
 
-  const statsMap = {};
+  const whiteMap = {};
+  const blackMap = {};
 
-  for (const g of recentGames) {
+  for (const g of combinedGames) {
     if (!g.pgn) continue;
     const isWhite = g.white?.username?.toLowerCase() === cleanUser;
     const isBlack = g.black?.username?.toLowerCase() === cleanUser;
@@ -114,29 +119,31 @@ export async function scanUserOpeningWeaknesses(username) {
       userResult
     );
 
-    let openingName = null;
+    let fullEcoName = null;
     const ecoMatch = g.pgn.match(
       /\[ECOUrl "https:\/\/www\.chess\.com\/openings\/([^"]+)"\]/
     );
     if (ecoMatch) {
-      openingName = ecoMatch[1]
+      fullEcoName = ecoMatch[1]
         .replace(/-/g, " ")
         .replace(/\b\d+\..*$/, "")
-        .split(" ")
-        .slice(0, 4)
-        .join(" ")
         .trim();
     }
 
-    let earlyBlunderNote = null;
+    let earlyBlunder = false;
+    let firstTwoMoves = "";
     try {
       const chess = new Chess();
       chess.loadPgn(g.pgn);
       const history = chess.history({ verbose: true });
 
-      if (!openingName) {
+      if (history.length >= 2) {
+        firstTwoMoves = `1. ${history[0].san} ${history[1].san}`;
+      }
+
+      if (!fullEcoName) {
         const book = detectOpening(history.slice(0, 8).map((m) => m.san));
-        openingName = book?.name || "Unorthodox Opening";
+        fullEcoName = book?.name || "Unorthodox Opening";
       }
 
       const temp = new Chess();
@@ -148,47 +155,56 @@ export async function scanUserOpeningWeaknesses(username) {
           mv.captured &&
           ["q", "r", "b", "n"].includes(mv.captured)
         ) {
-          const moveNum = Math.floor(i / 2) + 1;
-          earlyBlunderNote = `Lost material around move ${moveNum}`;
+          earlyBlunder = true;
           break;
         }
       }
     } catch {
-      if (!openingName) openingName = "Unorthodox Opening";
+      if (!fullEcoName) fullEcoName = "Unorthodox Opening";
     }
 
-    const key = `${userColor}:${openingName}`;
-    if (!statsMap[key]) {
-      statsMap[key] = {
+    // Short readable name + sub-detail showing opponent's variation/response
+    const words = fullEcoName.split(" ");
+    const openingName = words.slice(0, 4).join(" ");
+    const variationDetail =
+      words.length > 4
+        ? `Line: ${words.slice(3, 7).join(" ")}`
+        : firstTwoMoves
+        ? `Moves: ${firstTwoMoves}`
+        : "";
+
+    const targetMap = userColor === "w" ? whiteMap : blackMap;
+    if (!targetMap[openingName]) {
+      targetMap[openingName] = {
         openingName,
+        variationDetail,
         userColor,
         played: 0,
         wins: 0,
         losses: 0,
         earlyMistakes: 0,
-        recommendedDrill: mapToRecommendedDrill(openingName, userColor),
+        recommendedDrill: mapToRecommendedDrill(fullEcoName, userColor),
       };
     }
 
-    statsMap[key].played += 1;
-    if (isWin) statsMap[key].wins += 1;
-    if (isLoss) statsMap[key].losses += 1;
-    if (earlyBlunderNote) statsMap[key].earlyMistakes += 1;
+    targetMap[openingName].played += 1;
+    if (isWin) targetMap[openingName].wins += 1;
+    if (isLoss) targetMap[openingName].losses += 1;
+    if (earlyBlunder) targetMap[openingName].earlyMistakes += 1;
   }
 
-  const allStats = Object.values(statsMap).map((item) => ({
-    ...item,
-    winRate: Math.round((item.wins / item.played) * 100),
-  }));
-
-  allStats.sort((a, b) => {
-    if (a.played >= 2 && b.played < 2) return -1;
-    if (b.played >= 2 && a.played < 2) return 1;
-    return a.winRate - b.winRate || b.losses - a.losses;
-  });
+  const rankList = (mapObj) =>
+    Object.values(mapObj)
+      .map((item) => ({
+        ...item,
+        winRate: Math.round((item.wins / item.played) * 100),
+      }))
+      .sort((a, b) => a.winRate - b.winRate || b.losses - a.losses || b.played - a.played)
+      .slice(0, 3);
 
   return {
-    totalScanned: recentGames.length,
-    weakest: allStats.slice(0, 4),
+    totalScanned: combinedGames.length,
+    weakestWhite: rankList(whiteMap),
+    weakestBlack: rankList(blackMap),
   };
 }

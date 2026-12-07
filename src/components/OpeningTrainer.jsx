@@ -37,7 +37,7 @@ export default function OpeningTrainer({
     ? chosenObj.related
     : drillRole === "play"
     ? ["Nimzo-Larsen Attack (Pawn to B3)", "Italian Game (King's Pawn)", "London System (Pawn to D4)"]
-    : ["Counter: Nimzo-Larsen (vs Pawn to B3)", "Counter: London System (vs Pawn to D4)", "Counter: Italian & Fried Liver"];
+    : ["Counter: Caro-Kann Defense (vs Pawn to E4)", "Counter: Nimzo-Larsen (vs Pawn to B3)", "Counter: London System (vs Pawn to D4)"];
 
   const handleJumpToDrill = (targetName) => {
     const targetObj = safeOpenings.find((o) => o.name === targetName);
@@ -263,7 +263,7 @@ export default function OpeningTrainer({
         <div className="coach-callout" style={{ padding: "0.7rem 0.8rem" }}>
           <div className="coach-callout-tag">ADAPTIVE OPENING &amp; COUNTER TRAINER</div>
           <div className="coach-callout-msg" style={{ fontSize: "0.84rem" }}>
-            Every move explains <strong>why</strong> it works—or scan your Chess.com history below to find your weakest openings!
+            Every move explains <strong>why</strong> it works—or scan your Chess.com history below to find your weakest White &amp; Black openings!
           </div>
         </div>
       )}
@@ -304,43 +304,92 @@ export default function OpeningTrainer({
         {scanError && <div style={{ fontSize: "0.74rem", color: "#f87171" }}>{scanError}</div>}
 
         {scanReport && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
             <div style={{ fontSize: "0.7rem", color: "var(--text-dim)" }}>
-              Scanned your last {scanReport.totalScanned} games — lowest win-rate openings:
+              Scanned your last {scanReport.totalScanned} games:
             </div>
-            {scanReport.weakest.map((item, idx) => (
-              <div
-                key={idx}
-                style={{
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border)",
-                  borderRadius: 7,
-                  padding: "0.4rem 0.55rem",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: "0.4rem",
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                    {item.userColor === "w" ? "♔" : "♚"} {item.openingName}
-                  </div>
-                  <div style={{ fontSize: "0.69rem", color: item.winRate < 45 ? "#f87171" : "var(--text-dim)" }}>
-                    {item.winRate}% Win Rate ({item.wins}W–{item.losses}L)
-                    {item.earlyMistakes > 0 ? ` • ⚠️ ${item.earlyMistakes} early blunder${item.earlyMistakes > 1 ? "s" : ""}` : ""}
-                  </div>
+
+            {scanReport.weakestWhite?.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem" }}>
+                <div style={{ fontSize: "0.68rem", fontWeight: 800, color: "#e5e7eb", letterSpacing: "0.03em" }}>
+                  ♔ AS WHITE (YOUR OPENINGS &amp; OPPONENT COUNTERS)
                 </div>
-                <button
-                  type="button"
-                  className="btn-green"
-                  onClick={() => handleJumpToDrill(item.recommendedDrill)}
-                  style={{ padding: "0.28rem 0.55rem", fontSize: "0.7rem", whiteSpace: "nowrap" }}
-                >
-                  Fix →
-                </button>
+                {scanReport.weakestWhite.map((item, idx) => (
+                  <div
+                    key={`w-${idx}`}
+                    style={{
+                      background: "var(--bg-elevated)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 7,
+                      padding: "0.38rem 0.55rem",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "0.4rem",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {item.openingName}
+                      </div>
+                      <div style={{ fontSize: "0.67rem", color: item.winRate < 45 ? "#f87171" : "var(--text-dim)" }}>
+                        {item.winRate}% Win ({item.wins}W–{item.losses}L)
+                        {item.variationDetail ? ` • ${item.variationDetail}` : ""}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-green"
+                      onClick={() => handleJumpToDrill(item.recommendedDrill)}
+                      style={{ padding: "0.26rem 0.5rem", fontSize: "0.68rem", whiteSpace: "nowrap" }}
+                    >
+                      Train →
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
+
+            {scanReport.weakestBlack?.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem", marginTop: 2 }}>
+                <div style={{ fontSize: "0.68rem", fontWeight: 800, color: "#93c5fd", letterSpacing: "0.03em" }}>
+                  ♚ AS BLACK (OPENINGS OPPONENTS PLAYED VS YOU)
+                </div>
+                {scanReport.weakestBlack.map((item, idx) => (
+                  <div
+                    key={`b-${idx}`}
+                    style={{
+                      background: "var(--bg-elevated)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 7,
+                      padding: "0.38rem 0.55rem",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "0.4rem",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        vs {item.openingName}
+                      </div>
+                      <div style={{ fontSize: "0.67rem", color: item.winRate < 45 ? "#f87171" : "var(--text-dim)" }}>
+                        {item.winRate}% Win ({item.wins}W–{item.losses}L)
+                        {item.variationDetail ? ` • ${item.variationDetail}` : ""}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-green"
+                      onClick={() => handleJumpToDrill(item.recommendedDrill)}
+                      style={{ padding: "0.26rem 0.5rem", fontSize: "0.68rem", whiteSpace: "nowrap" }}
+                    >
+                      Counter →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
