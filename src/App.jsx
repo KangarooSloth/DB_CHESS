@@ -6,6 +6,7 @@ import MoveTable from "./components/MoveTable";
 import OpeningTrainer from "./components/OpeningTrainer";
 import CustomizePanel from "./components/CustomizePanel";
 import BotPanel, { getBotConfigFromElo } from "./components/BotPanel";
+import StatsPanel from "./components/StatsPanel";
 import {
   OPENINGS,
   detectOpening,
@@ -28,7 +29,23 @@ function hexToRgba(hex, alpha = 0.58) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("bot");
-  const [username, setUsername] = useState("");
+  const [profile, setProfile] = useState(() => {
+    try {
+      const saved = localStorage.getItem("kangaroo_chess_profile");
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [username, setUsername] = useState(() => {
+    try {
+      const saved = localStorage.getItem("kangaroo_chess_profile");
+      return saved ? JSON.parse(saved).chessUsername || "" : "";
+    } catch {
+      return "";
+    }
+  });
+
   const [games, setGames] = useState([]);
   const [playersInfo, setPlayersInfo] = useState(null);
   const [fens, setFens] = useState([new Chess().fen()]);
@@ -57,7 +74,7 @@ export default function App() {
   const [drillWhy, setDrillWhy] = useState("");
   const [drillHintArrow, setDrillHintArrow] = useState(null);
   const [drillElo, setDrillElo] = useState(1100);
-  const [drillStreak, setDrillStreak] = useState(0);
+  const [drillStreak, setDrillStreak] = useState(() => profile?.savedStreak || 0);
   const [autoNextDrill, setAutoNextDrill] = useState(true);
   const [drillSupport, setDrillSupport] = useState("full");
   const [showStepHint, setShowStepHint] = useState(true);
@@ -73,6 +90,19 @@ export default function App() {
   });
 
   const engineRef = useRef(null);
+
+  const handleSaveProfile = (newProf) => {
+    setProfile(newProf);
+    localStorage.setItem("kangaroo_chess_profile", JSON.stringify(newProf));
+    if (typeof newProf?.savedStreak === "number") {
+      setDrillStreak(newProf.savedStreak);
+    }
+  };
+
+  const handleClearProfile = () => {
+    setProfile(null);
+    localStorage.removeItem("kangaroo_chess_profile");
+  };
   useEffect(() => {
     const worker = new Worker("/stockfish.js");
     worker.postMessage("uci");
@@ -105,6 +135,21 @@ export default function App() {
       setEvalWhite(moveEval);
     }
   }, [currentPly, movesData, exploreFen]);
+
+  useEffect(() => {
+    if (!profile?.accountUsername) return;
+    try {
+      const updated = { ...profile, savedStreak: drillStreak };
+      localStorage.setItem("kangaroo_chess_profile", JSON.stringify(updated));
+      const db = JSON.parse(localStorage.getItem("kangaroo_chess_accounts_db") || "{}");
+      if (db[profile.accountUsername.toLowerCase()]) {
+        db[profile.accountUsername.toLowerCase()].savedStreak = drillStreak;
+        localStorage.setItem("kangaroo_chess_accounts_db", JSON.stringify(db));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [drillStreak]);
 
   const evaluateFen = (fen, depth = 12, multiPv = 1) =>
     new Promise((resolve) => {
@@ -243,9 +288,10 @@ export default function App() {
     setPlayerSide(resolvedSide);
     setIsBotGameActive(true);
 
+    const label = profile?.accountUsername || "You";
     setPlayersInfo({
-      white: resolvedSide === "w" ? "You" : `Bot (${botElo})`,
-      black: resolvedSide === "b" ? "You" : `Bot (${botElo})`,
+      white: resolvedSide === "w" ? label : `Bot (${botElo})`,
+      black: resolvedSide === "b" ? label : `Bot (${botElo})`,
       reviewOrientation: resolvedSide === "w" ? "white" : "black",
       pgnOpening: null,
     });
@@ -859,6 +905,10 @@ export default function App() {
     <div className="app-shell">
       <ChesscomBar
         activeTab={activeTab}
+        linkedUser={profile?.accountUsername}
+        onToggleStats={() =>
+          setActiveTab((prev) => (prev === "stats" ? "bot" : "stats"))
+        }
         onToggleSettings={() =>
           setActiveTab((prev) => (prev === "settings" ? "bot" : "settings"))
         }
@@ -890,7 +940,21 @@ export default function App() {
         />
 
         <div className="coach-panel">
-          {activeTab === "settings" ? (
+          {activeTab === "stats" ? (
+            <StatsPanel
+              profile={profile}
+              onSaveProfile={handleSaveProfile}
+              onClearProfile={handleClearProfile}
+              username={username}
+              setUsername={setUsername}
+              drillStreak={drillStreak}
+              onJumpToDrill={(drillName) => {
+                setActiveTab("openings");
+                handleStartDrill(drillName, "random", drillElo);
+              }}
+              onClose={() => setActiveTab("bot")}
+            />
+          ) : activeTab === "settings" ? (
             <>
               <div
                 style={{
@@ -996,8 +1060,6 @@ export default function App() {
 
               {activeTab === "openings" && (
                 <OpeningTrainer
-                  username={username}
-                  setUsername={setUsername}
                   activeDrill={activeDrill}
                   drillStep={drillStep}
                   drillStreak={drillStreak}
@@ -1013,6 +1075,7 @@ export default function App() {
                   onStartDrill={handleStartDrill}
                   onStopDrill={handleStopDrill}
                   onRequestDrillHint={handleRequestDrillHint}
+                  onOpenStats={() => setActiveTab("stats")}
                   drillMessage={drillMessage}
                   drillWhy={drillWhy}
                 />

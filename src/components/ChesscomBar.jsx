@@ -1,4 +1,9 @@
-export default function ChesscomBar({ activeTab, onToggleSettings }) {
+export default function ChesscomBar({
+  activeTab,
+  linkedUser,
+  onToggleStats,
+  onToggleSettings,
+}) {
   return (
     <nav className="navbar">
       <div className="brand">
@@ -23,23 +28,45 @@ export default function ChesscomBar({ activeTab, onToggleSettings }) {
         <span>Kangaroo&apos;s Chess Coach</span>
       </div>
 
-      <button
-        onClick={onToggleSettings}
-        title="Settings & Board Appearance"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.45rem",
-          padding: "0.5rem 0.85rem",
-          borderRadius: 10,
-          background: activeTab === "settings" ? "var(--blue)" : "var(--bg-surface)",
-          color: "#fff",
-          border: "1px solid var(--border)",
-        }}
-      >
-        <span style={{ fontSize: "1.05rem" }}>⚙️</span>
-        <span style={{ fontSize: "0.84rem" }}>Settings</span>
-      </button>
+      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        <button
+          onClick={onToggleStats}
+          title="My Account, Ratings & Opening Weaknesses"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "0.45rem",
+            padding: "0.5rem 0.85rem",
+            borderRadius: 10,
+            background: activeTab === "stats" ? "var(--blue)" : "var(--bg-surface)",
+            color: "#fff",
+            border: "1px solid var(--border)",
+          }}
+        >
+          <span style={{ fontSize: "1rem" }}>📊</span>
+          <span style={{ fontSize: "0.84rem" }}>
+            {linkedUser ? linkedUser : "My Stats"}
+          </span>
+        </button>
+
+        <button
+          onClick={onToggleSettings}
+          title="Settings & Board Appearance"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "0.45rem",
+            padding: "0.5rem 0.85rem",
+            borderRadius: 10,
+            background: activeTab === "settings" ? "var(--blue)" : "var(--bg-surface)",
+            color: "#fff",
+            border: "1px solid var(--border)",
+          }}
+        >
+          <span style={{ fontSize: "1.05rem" }}>⚙️</span>
+          <span style={{ fontSize: "0.84rem" }}>Settings</span>
+        </button>
+      </div>
     </nav>
   );
 }
