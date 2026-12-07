@@ -2,8 +2,8 @@ export default function ChesscomBar({ activeTab, onToggleSettings }) {
   return (
     <nav className="navbar">
       <div className="brand">
-        <span style={{ fontSize: "1.4rem" }}>♟️</span>
-        <span>Chess Coach</span>
+        <span style={{ fontSize: "1.4rem" }}>🦘♟️</span>
+        <span>Kangroos Chess Coach</span>
       </div>
 
       <button

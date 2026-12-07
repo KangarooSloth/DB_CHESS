@@ -7,6 +7,7 @@ import OpeningTrainer from "./components/OpeningTrainer";
 import CustomizePanel from "./components/CustomizePanel";
 import BotPanel, { getBotConfigFromElo } from "./components/BotPanel";
 import { OPENINGS, detectOpening, describeMove, isBookPosition } from "./openings";
+import { explainMoveReason } from "./coachReason";
 import { playChessSound } from "./sounds";
 
 function hexToRgba(hex, alpha = 0.58) {
@@ -90,10 +91,11 @@ export default function App() {
     }
   }, [currentPly, movesData, exploreFen]);
 
-  const evaluateFen = (fen, depth = 10, multiPv = 1) =>
+  const evaluateFen = (fen, depth = 12, multiPv = 1) =>
     new Promise((resolve) => {
       let bestMove = "";
       let scoreCp = 0;
+      let mateIn = null;
       const topMoves = {};
       let done = false;
 
@@ -101,7 +103,7 @@ export default function App() {
         if (done) return;
         done = true;
         const candidates = Object.values(topMoves);
-        resolve({ scoreCp, bestMove, candidates });
+        resolve({ scoreCp, bestMove, mateIn, candidates });
       };
 
       const timer = setTimeout(finish, 2800);
@@ -113,20 +115,26 @@ export default function App() {
           const pvIdx = pvMatch ? parseInt(pvMatch[1], 10) : 1;
 
           let cp = 0;
+          let mVal = null;
           if (line.includes("score cp")) {
             const m = line.match(/score cp (-?\d+)/);
             if (m) cp = parseInt(m[1], 10);
           } else if (line.includes("score mate")) {
             const m = line.match(/score mate (-?\d+)/);
-            if (m) cp = parseInt(m[1], 10) > 0 ? 10000 : -10000;
+            if (m) {
+              mVal = parseInt(m[1], 10);
+              const dist = Math.min(15, Math.abs(mVal));
+              cp = mVal > 0 ? 10000 - dist * 10 : -10000 + dist * 10;
+            }
           }
 
           const moveMatch = line.match(/ pv ([a-h][1-8][a-h][1-8][qrbn]?)/);
           if (moveMatch) {
-            topMoves[pvIdx] = { uci: moveMatch[1], cp };
+            topMoves[pvIdx] = { uci: moveMatch[1], cp, mateIn: mVal };
           }
           if (pvIdx === 1) {
             scoreCp = cp;
+            mateIn = mVal;
           }
         }
 
@@ -356,10 +364,10 @@ export default function App() {
 
     for (let i = 1; i < fens.length; i++) {
       const isWhite = i % 2 === 1;
-      setStatus(`Coach is checking move ${i} of ${fens.length - 1}...`);
+      setStatus(`Coach is analyzing move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 10, 3);
-      const after = await evaluateFen(fens[i], 10, 1);
+      const before = await evaluateFen(fens[i - 1], 12, 3);
+      const after = await evaluateFen(fens[i], 12, 1);
 
       const currentWhite = isWhite ? -after.scoreCp : after.scoreCp;
       const sanPrefix = movesData.slice(0, i).map((m) => m.san);
@@ -369,7 +377,14 @@ export default function App() {
       const playedUci = playedUcis[i - 1];
       const matchedCandidate = before.candidates.find((c) => c.uci === playedUci);
       const isTopChoice =
-        matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 45;
+        matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 40;
+
+      // Detect "! Great Move" when #1 move is far ahead of #2 candidate and player found it
+      const secondBest = before.candidates[1];
+      const isOnlyGoodMove =
+        playedUci === before.bestMove &&
+        secondBest &&
+        before.scoreCp - secondBest.cp >= 140;
 
       const winBefore = cpToWinPercent(isWhite ? prevWhite : -prevWhite);
       const winAfter = cpToWinPercent(isWhite ? currentWhite : -currentWhite);
@@ -378,6 +393,8 @@ export default function App() {
       let rating = "Best";
       if (inBook) {
         rating = "Book";
+      } else if (isOnlyGoodMove) {
+        rating = "Great";
       } else if (isTopChoice || winLoss < 5) {
         rating = "Best";
       } else if (winLoss >= 20) {
@@ -388,13 +405,31 @@ export default function App() {
         rating = "Inaccuracy";
       }
 
+      // Convert Stockfish mate scores relative to the player who just moved
+      const mateInBefore =
+        typeof before.mateIn === "number" ? before.mateIn : null;
+      const mateInAfter =
+        typeof after.mateIn === "number" ? -after.mateIn : null;
+
+      const explanation = explainMoveReason({
+        fenBefore: fens[i - 1],
+        fenAfter: fens[i],
+        playedSan: movesData[i - 1].san,
+        bestUci: before.bestMove,
+        rating,
+        phase,
+        mateInBefore,
+        mateInAfter,
+      });
+
       updatedMoves[i - 1] = {
         ...updatedMoves[i - 1],
         eval: (currentWhite / 100).toFixed(2),
         rawEval: currentWhite,
-        best: rating === "Book" || rating === "Best" ? "" : before.bestMove,
+        best: rating === "Book" || rating === "Best" || rating === "Great" ? "" : before.bestMove,
         rating,
         phase,
+        explanation,
       };
 
       setMovesData([...updatedMoves]);
@@ -403,7 +438,7 @@ export default function App() {
     }
 
     engineRef.current.postMessage("setoption name MultiPV value 1");
-    setStatus("Review finished! Use Next Mistake or click any move.");
+    setStatus("Review finished! Click the graph or ⚡ Next Mistake.");
     setIsAnalyzing(false);
   };
   const handleStartDrill = (openingName) => {
@@ -575,7 +610,7 @@ export default function App() {
     setLiveHint("Coach thinking...");
 
     engineRef.current.postMessage("setoption name Skill Level value 20");
-    evaluateFen(newFen, 10, 1).then(({ scoreCp, bestMove }) => {
+    evaluateFen(newFen, 11, 1).then(({ scoreCp, bestMove }) => {
       const isWhiteTurn = chess.turn() === "w";
       const whiteScore = isWhiteTurn ? scoreCp : -scoreCp;
       setEvalWhite(whiteScore);
