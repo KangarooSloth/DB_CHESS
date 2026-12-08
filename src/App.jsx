@@ -206,7 +206,7 @@ export default function App() {
     }
   }, [currentPly, movesData, exploreFen]);
 
-  const evaluateFen = (fen, depth = 12, multiPv = 1) =>
+  const evaluateFen = (fen, depth = 13, multiPv = 1) =>
     new Promise((resolve) => {
       let bestMove = "";
       let scoreCp = 0;
@@ -221,7 +221,7 @@ export default function App() {
         resolve({ scoreCp, bestMove, mateIn, candidates });
       };
 
-      const timer = setTimeout(finish, 2800);
+      const timer = setTimeout(finish, 3000);
 
       engineRef.current.onmessage = (e) => {
         const line = e.data;
@@ -464,14 +464,14 @@ export default function App() {
       const isWhite = i % 2 === 1;
       setStatus(`Coach is analyzing move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 12, 3);
-      const after = await evaluateFen(fens[i], 12, 1);
+      const before = await evaluateFen(fens[i - 1], 14, 3);
+      const after = await evaluateFen(fens[i], 13, 1);
 
       const currentWhite = isWhite ? -after.scoreCp : after.scoreCp;
       const sanPrefix = movesData.slice(0, i).map((m) => m.san);
       const inBook = isBookPosition(sanPrefix);
-      const isOpeningMove = inBook || i <= 12;
-      const phase = isOpeningMove ? "Opening" : getGamePhase(fens[i]);
+      const isEarlyOpening = inBook || i <= 4;
+      const phase = inBook || i <= 12 ? "Opening" : getGamePhase(fens[i]);
 
       const chessBefore = new Chess(fens[i - 1]);
       const legalMovesCount = chessBefore.moves().length;
@@ -481,8 +481,10 @@ export default function App() {
 
       const playedUci = playedUcis[i - 1];
       const matchedCandidate = before.candidates.find((c) => c.uci === playedUci);
+      const isExactBest = playedUci === before.bestMove;
       const isTopChoice =
-        matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 35;
+        isExactBest ||
+        (matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 15);
 
       const moverScoreAfter = isWhite ? currentWhite : -currentWhite;
       const bestPossibleWin = cpToWinPercent(before.scoreCp);
@@ -490,7 +492,7 @@ export default function App() {
       const winLoss = Math.max(0, bestPossibleWin - playedWin);
 
       const rawMoveAcc =
-        inBook || isTopChoice || winLoss <= 1.5
+        inBook || isExactBest || winLoss <= 0.8
           ? 100
           : 103.1668 * Math.exp(-0.04354 * winLoss) - 3.1669;
       const moveAccuracy = Math.max(0, Math.min(100, rawMoveAcc));
@@ -498,8 +500,8 @@ export default function App() {
       const secondBest = before.candidates[1];
       const secondBestWin = secondBest ? cpToWinPercent(secondBest.cp) : playedWin;
       const isOnlyGoodMove =
-        (playedUci === before.bestMove || winLoss <= 2) &&
-        bestPossibleWin - secondBestWin >= 15;
+        (isExactBest || winLoss <= 1.2) &&
+        bestPossibleWin - secondBestWin >= 16;
 
       const isSacrifice =
         moveObjBefore &&
@@ -509,16 +511,15 @@ export default function App() {
         playedWin >= 68;
 
       const isMissedWin =
-        winLoss >= 15 &&
-        (bestPossibleWin >= 82 || (typeof before.mateIn === "number" && before.mateIn > 0)) &&
-        playedWin >= 48;
+        winLoss >= 12 &&
+        (bestPossibleWin >= 76 || (typeof before.mateIn === "number" && before.mateIn > 0)) &&
+        playedWin >= 42;
 
       const isSharpInteresting =
-        winLoss > 5 &&
-        winLoss <= 12 &&
-        (givesCheck ||
-          Boolean(moveObjBefore?.captured) ||
-          ["f", "g", "h", "b"].includes(moveObjBefore?.to?.[0]));
+        winLoss > 6 &&
+        winLoss <= 9 &&
+        !isEarlyOpening &&
+        (givesCheck || Boolean(moveObjBefore?.captured));
 
       let rating = "Best";
       if (isCheckmateMove) {
@@ -531,19 +532,19 @@ export default function App() {
         rating = "Brilliant";
       } else if (isOnlyGoodMove) {
         rating = "Great";
-      } else if (isTopChoice || winLoss <= 2) {
+      } else if (isTopChoice || winLoss <= 1.5) {
         rating = "Best";
-      } else if (winLoss <= 5) {
+      } else if (winLoss <= 4.2) {
         rating = "Excellent";
-      } else if (winLoss <= 10 || (isOpeningMove && winLoss <= 13)) {
+      } else if (winLoss <= 8.5 || (isEarlyOpening && winLoss <= 11)) {
         rating = "Good";
       } else if (isMissedWin) {
         rating = "Miss";
       } else if (isSharpInteresting) {
         rating = "Interesting";
-      } else if (winLoss > 22) {
+      } else if (winLoss > 18) {
         rating = "Blunder";
-      } else if (winLoss > 15) {
+      } else if (winLoss > 11.5) {
         rating = "Mistake";
       } else {
         rating = "Inaccuracy";
@@ -583,6 +584,7 @@ export default function App() {
         phase,
         explanation,
         accuracy: moveAccuracy,
+        winSwing: winLoss,
       };
 
       setMovesData([...updatedMoves]);

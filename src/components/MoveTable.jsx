@@ -78,12 +78,33 @@ function calcAccuracy(moves, color) {
       (typeof m.accuracy === "number" || FALLBACK_WEIGHTS[m.rating] !== undefined)
   );
   if (!graded.length) return null;
-  const sum = graded.reduce(
-    (acc, m) =>
-      acc + (typeof m.accuracy === "number" ? m.accuracy : FALLBACK_WEIGHTS[m.rating]),
-    0
-  );
-  return (sum / graded.length).toFixed(1);
+
+  let weightedSum = 0;
+  let totalWeight = 0;
+  let harmonicSum = 0;
+
+  for (const m of graded) {
+    const acc =
+      typeof m.accuracy === "number" ? m.accuracy : FALLBACK_WEIGHTS[m.rating];
+    const swing = typeof m.winSwing === "number" ? m.winSwing : 0;
+    const weight = 1 + Math.min(3.5, swing / 8);
+
+    weightedSum += acc * weight;
+    totalWeight += weight;
+    harmonicSum += weight / Math.max(8, acc);
+  }
+
+  const weightedMean = weightedSum / totalWeight;
+  const harmonicMean = totalWeight / harmonicSum;
+  const finalAcc = weightedMean * 0.55 + harmonicMean * 0.45;
+  return finalAcc.toFixed(1);
+}
+
+function calcGameRating(accStr) {
+  if (!accStr) return null;
+  const acc = parseFloat(accStr);
+  const raw = Math.pow(acc / 100, 2.35) * 2350 + 50;
+  return Math.max(100, Math.min(2800, Math.round(raw / 50) * 50));
 }
 
 function ChesscomAreaGraph({ movesData, currentPly, onSelectMove }) {
@@ -303,6 +324,32 @@ export default function MoveTable({
           >
             {showSummary ? "▲ Hide Breakdown" : "▼ Show Move Breakdown"}
           </button>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "82px 1fr 1fr",
+              alignItems: "center",
+              gap: "0.4rem",
+              marginTop: 6,
+              paddingTop: 7,
+              borderTop: "1px solid rgba(255,255,255,0.08)",
+            }}
+          >
+            <span style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--text-dim)" }}>
+              Game Rating
+            </span>
+            <div style={{ display: "flex", justifyContent: "center" }}>
+              <span style={{ background: "#f3f4f6", color: "#111827", fontWeight: 800, fontSize: "0.78rem", padding: "0.18rem 0.6rem", borderRadius: 6 }}>
+                {calcGameRating(whiteAcc)}
+              </span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "center" }}>
+              <span style={{ background: "#374151", color: "#f3f4f6", fontWeight: 800, fontSize: "0.78rem", padding: "0.18rem 0.6rem", borderRadius: 6 }}>
+                {calcGameRating(blackAcc)}
+              </span>
+            </div>
+          </div>
         </div>
       )}
 
