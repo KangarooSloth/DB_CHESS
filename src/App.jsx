@@ -12,12 +12,12 @@ import {
   OPENINGS,
   detectOpening,
   describeMove,
-  isBookPosition,
   pickEloWeightedVariation,
   formatSanReadable,
   explainOpeningStep,
 } from "./openings";
 import { explainMoveReason } from "./coachReason";
+import { classifyMoveGrade } from "./reviewAnalytics";
 import { playChessSound } from "./sounds";
 
 function hexToRgba(hex, alpha = 0.58) {
@@ -364,6 +364,8 @@ export default function App() {
     setPlayersInfo({
       white: resolvedSide === "w" ? label : `Bot (${botElo})`,
       black: resolvedSide === "b" ? label : `Bot (${botElo})`,
+      whiteElo: resolvedSide === "w" ? botElo : botElo,
+      blackElo: resolvedSide === "b" ? botElo : botElo,
       reviewOrientation: resolvedSide === "w" ? "white" : "black",
       pgnOpening: null,
     });
@@ -412,6 +414,8 @@ export default function App() {
     setPlayersInfo({
       white: g.white.username,
       black: g.black.username,
+      whiteElo: g.white.rating || null,
+      blackElo: g.black.rating || null,
       reviewOrientation: isUserBlack ? "black" : "white",
       pgnOpening: pgnOpeningName
         ? { name: pgnOpeningName, tip: "Official opening & variation from this match." }
@@ -443,18 +447,6 @@ export default function App() {
     setEvalWhite(20);
     setStatus("Game loaded! Click Analyze above to grade every move.");
   };
-  const cpToWinPercent = (cp) => {
-    const clamped = Math.max(-1000, Math.min(1000, cp));
-    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
-  };
-
-  const getGamePhase = (fen) => {
-    const boardPart = fen.split(" ")[0];
-    const majorMinor = (boardPart.match(/[qrbnQRBN]/g) || []).length;
-    if (majorMinor <= 6) return "Endgame";
-    return "Middlegame";
-  };
-
   const analyzeGame = async () => {
     if (fens.length <= 1) return;
     setIsPlaying(false);
@@ -468,7 +460,6 @@ export default function App() {
     engineRef.current.postMessage("setoption name Skill Level value 20");
     engineRef.current.postMessage("ucinewgame");
 
-    let prevWhite = 20;
     const updatedMoves = [...movesData];
 
     const uciTracker = new Chess();
@@ -498,88 +489,29 @@ export default function App() {
 
       const currentWhite = isWhite ? moverScoreAfter : -moverScoreAfter;
       const sanPrefix = movesData.slice(0, i).map((m) => m.san);
-      const inBook = isBookPosition(sanPrefix);
-      const isEarlyOpening = inBook || i <= 4;
-      const phase = inBook || i <= 12 ? "Opening" : getGamePhase(fens[i]);
-
-      const chessBefore = new Chess(fens[i - 1]);
-      const legalMovesCount = chessBefore.moves().length;
-      const moveObjBefore = chessBefore.move(movesData[i - 1].san);
-      const isCheckmateMove = chessBefore.isCheckmate();
-      const givesCheck = chessBefore.inCheck();
-
-      const bestPossibleWin = cpToWinPercent(before.scoreCp);
-      const playedWin = cpToWinPercent(moverScoreAfter);
-      const winLoss = Math.max(0, bestPossibleWin - playedWin);
-
-      const rawMoveAcc =
-        inBook || isExactBest || winLoss <= 0.25
-          ? 100
-          : 103.1668 * Math.exp(-0.062 * winLoss) - 3.1669;
-      const moveAccuracy = Math.max(0, Math.min(100, rawMoveAcc));
-
       const secondBest = before.candidates[1];
-      const secondBestWin = secondBest ? cpToWinPercent(secondBest.cp) : playedWin;
-      const isOnlyGoodMove =
-        (isExactBest || winLoss <= 0.8) &&
-        bestPossibleWin - secondBestWin >= 15;
-
-      const isSacrifice =
-        moveObjBefore &&
-        ["n", "b", "r", "q"].includes(moveObjBefore.piece) &&
-        !moveObjBefore.captured &&
-        i > 8 &&
-        playedWin >= 68;
-
-      const isMissedWin =
-        winLoss >= 11 &&
-        (bestPossibleWin >= 74 || (typeof before.mateIn === "number" && before.mateIn > 0)) &&
-        playedWin >= 40;
-
-      const isSharpInteresting =
-        winLoss > 5.5 &&
-        winLoss <= 8 &&
-        !isEarlyOpening &&
-        (givesCheck || Boolean(moveObjBefore?.captured));
-
-      let rating = "Best";
-      if (isCheckmateMove) {
-        rating = "Checkmate";
-      } else if (legalMovesCount === 1) {
-        rating = "Forced";
-      } else if (inBook) {
-        rating = "Book";
-      } else if (isOnlyGoodMove && isSacrifice) {
-        rating = "Brilliant";
-      } else if (isOnlyGoodMove) {
-        rating = "Great";
-      } else if (isExactBest || winLoss <= 0.8) {
-        rating = "Best";
-      } else if (winLoss <= 3.2) {
-        rating = "Excellent";
-      } else if (winLoss <= 6.8 || (isEarlyOpening && winLoss <= 9.0)) {
-        rating = "Good";
-      } else if (isMissedWin) {
-        rating = "Miss";
-      } else if (isSharpInteresting) {
-        rating = "Interesting";
-      } else if (winLoss > 16.5) {
-        rating = "Blunder";
-      } else if (winLoss > 10.5) {
-        rating = "Mistake";
-      } else {
-        rating = "Inaccuracy";
-      }
-
       const mateInBefore = typeof before.mateIn === "number" ? before.mateIn : null;
+
+      const graded = classifyMoveGrade({
+        fenBefore: fens[i - 1],
+        playedSan: movesData[i - 1].san,
+        playedUci,
+        bestMoveUci: before.bestMove,
+        bestCp: before.scoreCp,
+        moverScoreAfter,
+        secondBestCp: secondBest?.cp,
+        mateInBefore,
+        plyIndex: i,
+        sanPrefix,
+      });
 
       const explanation = explainMoveReason({
         fenBefore: fens[i - 1],
         fenAfter: fens[i],
         playedSan: movesData[i - 1].san,
         bestUci: before.bestMove,
-        rating,
-        phase,
+        rating: graded.rating,
+        phase: graded.phase,
         mateInBefore,
         mateInAfter,
       });
@@ -593,23 +525,22 @@ export default function App() {
         "Best",
         "Excellent",
         "Good",
-      ].includes(rating);
+      ].includes(graded.rating);
 
       updatedMoves[i - 1] = {
         ...updatedMoves[i - 1],
         eval: (currentWhite / 100).toFixed(2),
         rawEval: currentWhite,
         best: hideBestArrow ? "" : before.bestMove,
-        rating,
-        phase,
+        rating: graded.rating,
+        phase: graded.phase,
         explanation,
-        accuracy: moveAccuracy,
-        winSwing: winLoss,
+        accuracy: graded.accuracy,
+        winSwing: graded.epLoss,
       };
 
       setMovesData([...updatedMoves]);
       setEvalWhite(currentWhite);
-      prevWhite = currentWhite;
     }
 
     engineRef.current.postMessage("setoption name MultiPV value 1");

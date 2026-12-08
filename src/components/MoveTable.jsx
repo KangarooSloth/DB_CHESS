@@ -1,4 +1,8 @@
 import { useState } from "react";
+import {
+  calculatePlayerCapsAccuracy,
+  calculateGameRating,
+} from "../reviewAnalytics";
 
 const BADGE_CONFIG = {
   Checkmate: { icon: "#", bg: "#facc15", color: "#111827", textColor: "#facc15" },
@@ -29,22 +33,6 @@ const SUMMARY_ROWS = [
   { key: "Blunder", label: "Blunder" },
 ];
 
-const FALLBACK_WEIGHTS = {
-  Checkmate: 100,
-  Brilliant: 100,
-  Great: 100,
-  Best: 100,
-  Book: 100,
-  Forced: 100,
-  Excellent: 92,
-  Good: 80,
-  Interesting: 72,
-  Inaccuracy: 55,
-  Miss: 30,
-  Mistake: 25,
-  Blunder: 0,
-};
-
 function CircleBadge({ rating, size = 18 }) {
   const cfg = BADGE_CONFIG[rating];
   if (!cfg) return null;
@@ -69,44 +57,6 @@ function CircleBadge({ rating, size = 18 }) {
       {cfg.icon}
     </span>
   );
-}
-
-function calcAccuracy(moves, color) {
-  const graded = moves.filter(
-    (m) =>
-      m.color === color &&
-      (typeof m.accuracy === "number" || FALLBACK_WEIGHTS[m.rating] !== undefined)
-  );
-  if (!graded.length) return null;
-
-  let weightedSum = 0;
-  let totalWeight = 0;
-  let harmonicSum = 0;
-
-  for (const m of graded) {
-    const acc =
-      typeof m.accuracy === "number" ? m.accuracy : FALLBACK_WEIGHTS[m.rating];
-    const swing = typeof m.winSwing === "number" ? m.winSwing : 0;
-    const weight = 1 + Math.min(5, swing / 4);
-
-    weightedSum += acc * weight;
-    totalWeight += weight;
-    harmonicSum += weight / Math.max(4, acc);
-  }
-
-  const weightedMean = weightedSum / totalWeight;
-  const harmonicMean = totalWeight / harmonicSum;
-  const finalAcc = weightedMean * 0.4 + harmonicMean * 0.6;
-  return finalAcc.toFixed(1);
-}
-
-function calcGameRating(accStr) {
-  if (!accStr) return null;
-  const acc = parseFloat(accStr);
-  if (acc <= 45) return 100;
-  const normalized = (acc - 45) / 55;
-  const raw = Math.pow(normalized, 1.85) * 2650 + 100;
-  return Math.max(100, Math.min(2800, Math.round(raw / 50) * 50));
 }
 
 function ChesscomAreaGraph({ movesData, currentPly, onSelectMove }) {
@@ -192,8 +142,8 @@ export default function MoveTable({
   }
 
   const currentMove = movesData[currentPly - 1];
-  const whiteAcc = calcAccuracy(movesData, "w");
-  const blackAcc = calcAccuracy(movesData, "b");
+  const whiteAcc = calculatePlayerCapsAccuracy(movesData, "w");
+  const blackAcc = calculatePlayerCapsAccuracy(movesData, "b");
   const isAnalyzed = whiteAcc !== null && blackAcc !== null;
 
   const countGrade = (color, grade) =>
@@ -343,12 +293,12 @@ export default function MoveTable({
             </span>
             <div style={{ display: "flex", justifyContent: "center" }}>
               <span style={{ background: "#f3f4f6", color: "#111827", fontWeight: 800, fontSize: "0.78rem", padding: "0.18rem 0.6rem", borderRadius: 6 }}>
-                {calcGameRating(whiteAcc)}
+                {calculateGameRating(whiteAcc, playersInfo?.whiteElo)}
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "center" }}>
               <span style={{ background: "#374151", color: "#f3f4f6", fontWeight: 800, fontSize: "0.78rem", padding: "0.18rem 0.6rem", borderRadius: 6 }}>
-                {calcGameRating(blackAcc)}
+                {calculateGameRating(blackAcc, playersInfo?.blackElo)}
               </span>
             </div>
           </div>
