@@ -103,7 +103,9 @@ function calcAccuracy(moves, color) {
 function calcGameRating(accStr) {
   if (!accStr) return null;
   const acc = parseFloat(accStr);
-  const raw = Math.pow(acc / 100, 2.35) * 2350 + 50;
+  if (acc <= 45) return 100;
+  const normalized = (acc - 45) / 55;
+  const raw = Math.pow(normalized, 1.85) * 2650 + 100;
   return Math.max(100, Math.min(2800, Math.round(raw / 50) * 50));
 }
 

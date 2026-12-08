@@ -211,7 +211,8 @@ export default function App() {
       let bestMove = "";
       let scoreCp = 0;
       let mateIn = null;
-      const topMoves = {};
+      let maxDepthSeen = 0;
+      let topMoves = {};
       let done = false;
 
       const finish = () => {
@@ -227,6 +228,14 @@ export default function App() {
       engineRef.current.onmessage = (e) => {
         const line = e.data;
         if (line.includes("score cp") || line.includes("score mate")) {
+          const depthMatch = line.match(/\bdepth (\d+)/);
+          const curDepth = depthMatch ? parseInt(depthMatch[1], 10) : 0;
+          if (curDepth > maxDepthSeen) {
+            maxDepthSeen = curDepth;
+            topMoves = {};
+          }
+          if (curDepth < maxDepthSeen) return;
+
           const pvMatch = line.match(/multipv (\d+)/);
           const pvIdx = pvMatch ? parseInt(pvMatch[1], 10) : 1;
 
@@ -465,15 +474,15 @@ export default function App() {
       const isWhite = i % 2 === 1;
       setStatus(`Coach is analyzing move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 14, 5);
+      const before = await evaluateFen(fens[i - 1], 14, 3);
       const playedUci = playedUcis[i - 1];
-      const matchedCandidate = before.candidates.find((c) => c.uci === playedUci);
+      const isExactBest = playedUci === before.bestMove;
 
       let moverScoreAfter;
       let mateInAfter = null;
-      if (matchedCandidate) {
-        moverScoreAfter = matchedCandidate.cp;
-        mateInAfter = matchedCandidate.mateIn;
+      if (isExactBest) {
+        moverScoreAfter = before.scoreCp;
+        mateInAfter = before.mateIn;
       } else {
         const after = await evaluateFen(fens[i], 13, 1);
         moverScoreAfter = -after.scoreCp;
@@ -492,21 +501,20 @@ export default function App() {
       const isCheckmateMove = chessBefore.isCheckmate();
       const givesCheck = chessBefore.inCheck();
 
-      const isExactBest = playedUci === before.bestMove;
       const bestPossibleWin = cpToWinPercent(before.scoreCp);
       const playedWin = cpToWinPercent(moverScoreAfter);
       const winLoss = Math.max(0, bestPossibleWin - playedWin);
 
       const rawMoveAcc =
-        inBook || isExactBest || winLoss <= 0.3
+        inBook || isExactBest || winLoss <= 0.25
           ? 100
-          : 103.1668 * Math.exp(-0.058 * winLoss) - 3.1669;
+          : 103.1668 * Math.exp(-0.062 * winLoss) - 3.1669;
       const moveAccuracy = Math.max(0, Math.min(100, rawMoveAcc));
 
       const secondBest = before.candidates[1];
       const secondBestWin = secondBest ? cpToWinPercent(secondBest.cp) : playedWin;
       const isOnlyGoodMove =
-        (isExactBest || winLoss <= 1.0) &&
+        (isExactBest || winLoss <= 0.8) &&
         bestPossibleWin - secondBestWin >= 15;
 
       const isSacrifice =
@@ -517,12 +525,12 @@ export default function App() {
         playedWin >= 68;
 
       const isMissedWin =
-        winLoss >= 10 &&
+        winLoss >= 11 &&
         (bestPossibleWin >= 74 || (typeof before.mateIn === "number" && before.mateIn > 0)) &&
         playedWin >= 40;
 
       const isSharpInteresting =
-        winLoss > 5 &&
+        winLoss > 5.5 &&
         winLoss <= 8 &&
         !isEarlyOpening &&
         (givesCheck || Boolean(moveObjBefore?.captured));
@@ -538,19 +546,19 @@ export default function App() {
         rating = "Brilliant";
       } else if (isOnlyGoodMove) {
         rating = "Great";
-      } else if (isExactBest || winLoss <= 1.2) {
+      } else if (isExactBest || winLoss <= 0.8) {
         rating = "Best";
-      } else if (winLoss <= 3.5) {
+      } else if (winLoss <= 3.2) {
         rating = "Excellent";
-      } else if (winLoss <= 7.0 || (isEarlyOpening && winLoss <= 9.5)) {
+      } else if (winLoss <= 6.8 || (isEarlyOpening && winLoss <= 9.0)) {
         rating = "Good";
       } else if (isMissedWin) {
         rating = "Miss";
       } else if (isSharpInteresting) {
         rating = "Interesting";
-      } else if (winLoss > 16) {
+      } else if (winLoss > 16.5) {
         rating = "Blunder";
-      } else if (winLoss > 10) {
+      } else if (winLoss > 10.5) {
         rating = "Mistake";
       } else {
         rating = "Inaccuracy";
@@ -601,7 +609,6 @@ export default function App() {
     setStatus("Review finished! Click the graph or ⚡ Next Mistake.");
     setIsAnalyzing(false);
   };
-
   const getNextRandomInterval = (elo) => {
     if (elo < 900) return Math.floor(Math.random() * 2) + 1;
     if (elo < 1600) return Math.floor(Math.random() * 2) + 2;
@@ -700,6 +707,7 @@ export default function App() {
         : "Read the board and pick the best response—or click 💡 Hint for a strategic clue!"
     );
   };
+
   const handleStopDrill = () => {
     setActiveDrill(null);
     setDrillHintArrow(null);
@@ -718,7 +726,6 @@ export default function App() {
     setDrillMessage(`💡 Hint: ${info?.text || formatSanReadable(expectedSan)}.`);
     setDrillWhy(explainOpeningStep(fenNow, expectedSan));
   };
-
   const onDrop = (sourceSquare, targetSquare) => {
     if (isAnalyzing || isBotThinking) return false;
     setIsPlaying(false);
