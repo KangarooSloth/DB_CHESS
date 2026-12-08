@@ -1,18 +1,10 @@
 import { useState, useEffect } from "react";
+import { supabase } from "../supabaseClient";
 import { scanUserOpeningWeaknesses } from "../openingScanner";
 
-const ACCOUNTS_DB_KEY = "kangaroo_chess_accounts_db";
-
-function getAccountsDb() {
-  try {
-    return JSON.parse(localStorage.getItem(ACCOUNTS_DB_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveAccountsDb(db) {
-  localStorage.setItem(ACCOUNTS_DB_KEY, JSON.stringify(db));
+function toSyntheticEmail(rawUsername) {
+  const clean = rawUsername.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
+  return `${clean}@kangaroochess.app`;
 }
 
 export default function StatsPanel({
@@ -30,6 +22,7 @@ export default function StatsPanel({
   const [password, setPassword] = useState("");
   const [chessLinkInput, setChessLinkInput] = useState("");
   const [authError, setAuthError] = useState("");
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
 
   const [isLinkingChess, setIsLinkingChess] = useState(false);
   const [scoutInput, setScoutInput] = useState(profile?.chessUsername || username || "");
@@ -78,61 +71,100 @@ export default function StatsPanel({
     }
   }, [profile?.chessUsername]);
 
-  const handleAuthSubmit = (e) => {
+  const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError("");
     const cleanAcc = accountUsername.trim();
-    const key = cleanAcc.toLowerCase();
-    if (!cleanAcc || !password.trim()) {
-      setAuthError("Please enter both a username and password.");
+    if (!cleanAcc || password.trim().length < 6) {
+      setAuthError("Enter a username and a password (at least 6 characters).");
       return;
     }
 
-    const db = getAccountsDb();
-
-    if (authMode === "signup") {
-      if (db[key]) {
-        setAuthError("That account username already exists—switch to Log In!");
-        return;
-      }
-      const newUser = {
-        accountUsername: cleanAcc,
-        displayName: cleanAcc,
-        password: btoa(password.trim()),
-        chessUsername: chessLinkInput.trim(),
-        createdAt: new Date().toLocaleDateString(),
-        savedStreak: drillStreak,
-      };
-      db[key] = newUser;
-      saveAccountsDb(db);
-      onSaveProfile(newUser);
-      if (newUser.chessUsername) {
-        setUsername(newUser.chessUsername);
-        loadChesscomStats(newUser.chessUsername);
-      }
-    } else {
-      const existing = db[key];
-      if (!existing || existing.password !== btoa(password.trim())) {
-        setAuthError("Invalid username or password.");
-        return;
-      }
-      onSaveProfile(existing);
-      if (existing.chessUsername) {
-        setUsername(existing.chessUsername);
-        loadChesscomStats(existing.chessUsername);
-      }
+    if (!supabase) {
+      setAuthError("Supabase keys missing in .env — restart npm run dev.");
+      return;
     }
-    setPassword("");
+
+    setIsAuthLoading(true);
+    const email = toSyntheticEmail(cleanAcc);
+
+    try {
+      if (authMode === "signup") {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password: password.trim(),
+        });
+        if (error) throw error;
+        if (!data?.user) throw new Error("Sign up failed. Try another username.");
+
+        const newProfileRow = {
+          id: data.user.id,
+          account_username: cleanAcc,
+          chess_username: chessLinkInput.trim(),
+          saved_streak: drillStreak,
+        };
+
+        const { error: profErr } = await supabase
+          .from("profiles")
+          .upsert(newProfileRow);
+        if (profErr) throw profErr;
+
+        const mapped = {
+          id: data.user.id,
+          accountUsername: cleanAcc,
+          chessUsername: chessLinkInput.trim(),
+          savedStreak: drillStreak,
+        };
+        onSaveProfile(mapped);
+        if (mapped.chessUsername) {
+          setUsername(mapped.chessUsername);
+          loadChesscomStats(mapped.chessUsername);
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email,
+          password: password.trim(),
+        });
+        if (error) throw new Error("Invalid username or password.");
+
+        const { data: profRow } = await supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", data.user.id)
+          .single();
+
+        const mapped = {
+          id: data.user.id,
+          accountUsername: profRow?.account_username || cleanAcc,
+          chessUsername: profRow?.chess_username || "",
+          savedStreak: profRow?.saved_streak || 0,
+        };
+        onSaveProfile(mapped);
+        if (mapped.chessUsername) {
+          setUsername(mapped.chessUsername);
+          loadChesscomStats(mapped.chessUsername);
+        }
+      }
+      setPassword("");
+    } catch (err) {
+      setAuthError(err.message);
+    }
+    setIsAuthLoading(false);
   };
 
-  const handleUpdateChessLink = (e) => {
+  const handleUpdateChessLink = async (e) => {
     e.preventDefault();
     if (!profile) return;
     const cleanChess = chessLinkInput.trim();
     const updated = { ...profile, chessUsername: cleanChess };
-    const db = getAccountsDb();
-    db[profile.accountUsername.toLowerCase()] = updated;
-    saveAccountsDb(db);
+
+    if (supabase && profile.id) {
+      await supabase
+        .from("profiles")
+        .update({ chess_username: cleanChess, updated_at: new Date().toISOString() })
+        .eq("id", profile.id);
+    }
+
     onSaveProfile(updated);
     setUsername(cleanChess);
     setIsLinkingChess(false);
@@ -144,10 +176,20 @@ export default function StatsPanel({
       setAvatarUrl("");
     }
   };
+
+  const handleSignOut = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    onClearProfile();
+    setRatings(null);
+    setWeaknessReport(null);
+    setAvatarUrl("");
+  };
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: "0.65rem", overflowY: "auto", paddingRight: 4 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "0.5rem", borderBottom: "1px solid var(--border)" }}>
-        <strong>{profile ? "🦘 My Account & Stats" : "🦘 Account & Stats"}</strong>
+        <strong>{profile ? "☁️ Synced Account & Stats" : "☁️ Account & Stats"}</strong>
         <button onClick={onClose} style={{ padding: "0.3rem 0.65rem", fontSize: "0.78rem" }}>
           Done
         </button>
@@ -204,7 +246,7 @@ export default function StatsPanel({
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password..."
+            placeholder="Password (min 6 characters)..."
             style={{ padding: "0.45rem 0.65rem", fontSize: "0.82rem" }}
             required
           />
@@ -220,8 +262,12 @@ export default function StatsPanel({
 
           {authError && <div style={{ fontSize: "0.75rem", color: "#f87171" }}>{authError}</div>}
 
-          <button type="submit" className="btn-green" style={{ padding: "0.5rem", fontSize: "0.84rem" }}>
-            {authMode === "signup" ? "Create My Coach Account" : "Log In to My Account"}
+          <button type="submit" disabled={isAuthLoading} className="btn-green" style={{ padding: "0.5rem", fontSize: "0.84rem" }}>
+            {isAuthLoading
+              ? "Syncing..."
+              : authMode === "signup"
+              ? "Create Cloud Account"
+              : "Log In & Sync"}
           </button>
         </form>
       ) : (
@@ -251,8 +297,8 @@ export default function StatsPanel({
                 </div>
                 <div style={{ fontSize: "0.72rem", color: profile.chessUsername ? "#4ade80" : "var(--text-dim)" }}>
                   {profile.chessUsername
-                    ? `✓ Linked to Chess.com: ${profile.chessUsername}`
-                    : "No Chess.com account linked yet"}
+                    ? `☁️ Synced • Chess.com: ${profile.chessUsername}`
+                    : "☁️ Cloud Synced • No Chess.com linked"}
                 </div>
               </div>
             </div>
@@ -270,12 +316,7 @@ export default function StatsPanel({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  onClearProfile();
-                  setRatings(null);
-                  setWeaknessReport(null);
-                  setAvatarUrl("");
-                }}
+                onClick={handleSignOut}
                 style={{ padding: "0.3rem 0.55rem", fontSize: "0.72rem", background: "rgba(248,113,113,0.16)", color: "#f87171", border: "none" }}
               >
                 Log Out

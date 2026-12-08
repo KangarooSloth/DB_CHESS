@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Chess } from "chess.js";
+import { supabase } from "./supabaseClient";
 import ChesscomBar from "./components/ChesscomBar";
 import BoardPanel, { BOARD_THEMES } from "./components/BoardPanel";
 import MoveTable from "./components/MoveTable";
@@ -111,6 +112,39 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!supabase) return;
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!session?.user) return;
+      const { data: profRow } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", session.user.id)
+        .single();
+      if (profRow) {
+        const synced = {
+          id: session.user.id,
+          accountUsername: profRow.account_username,
+          chessUsername: profRow.chess_username || "",
+          savedStreak: profRow.saved_streak || 0,
+        };
+        handleSaveProfile(synced);
+        if (synced.chessUsername) setUsername(synced.chessUsername);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!profile?.id || !supabase) return;
+    const updated = { ...profile, savedStreak: drillStreak };
+    localStorage.setItem("kangaroo_chess_profile", JSON.stringify(updated));
+    supabase
+      .from("profiles")
+      .update({ saved_streak: drillStreak, updated_at: new Date().toISOString() })
+      .eq("id", profile.id)
+      .then(() => {});
+  }, [drillStreak]);
+
+  useEffect(() => {
     if (!isPlaying) return;
     const timer = setInterval(() => {
       setCurrentPly((prev) => {
@@ -135,21 +169,6 @@ export default function App() {
       setEvalWhite(moveEval);
     }
   }, [currentPly, movesData, exploreFen]);
-
-  useEffect(() => {
-    if (!profile?.accountUsername) return;
-    try {
-      const updated = { ...profile, savedStreak: drillStreak };
-      localStorage.setItem("kangaroo_chess_profile", JSON.stringify(updated));
-      const db = JSON.parse(localStorage.getItem("kangaroo_chess_accounts_db") || "{}");
-      if (db[profile.accountUsername.toLowerCase()]) {
-        db[profile.accountUsername.toLowerCase()].savedStreak = drillStreak;
-        localStorage.setItem("kangaroo_chess_accounts_db", JSON.stringify(db));
-      }
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [drillStreak]);
 
   const evaluateFen = (fen, depth = 12, multiPv = 1) =>
     new Promise((resolve) => {
