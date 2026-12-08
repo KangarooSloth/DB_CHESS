@@ -1,5 +1,3 @@
-import EvalGraph from "./EvalGraph";
-
 const RATING_BADGES = {
   Checkmate: { icon: "#", bg: "#facc15", color: "#111827" },
   Brilliant: { icon: "!!", bg: "#22d3ee", color: "#083344" },
@@ -13,6 +11,21 @@ const RATING_BADGES = {
   Miss: { icon: "×", bg: "#fb923c", color: "#111827" },
   Mistake: { icon: "?", bg: "#f97316", color: "#ffffff" },
   Blunder: { icon: "??", bg: "#dc2626", color: "#ffffff" },
+};
+
+const ACCURACY_WEIGHTS = {
+  Checkmate: 100,
+  Brilliant: 100,
+  Great: 100,
+  Best: 100,
+  Book: 100,
+  Forced: 100,
+  Good: 90,
+  Interesting: 82,
+  Inaccuracy: 65,
+  Miss: 45,
+  Mistake: 35,
+  Blunder: 0,
 };
 
 function renderBadge(rating) {
@@ -42,6 +55,59 @@ function renderBadge(rating) {
   );
 }
 
+function calcAccuracy(moves, color) {
+  const graded = moves.filter(
+    (m) => m.color === color && ACCURACY_WEIGHTS[m.rating] !== undefined
+  );
+  if (!graded.length) return null;
+  const sum = graded.reduce((acc, m) => acc + ACCURACY_WEIGHTS[m.rating], 0);
+  return Math.round(sum / graded.length);
+}
+
+function InlineEvalGraph({ movesData, currentPly, onSelectMove }) {
+  const points = movesData.filter((m) => typeof m.rawEval === "number");
+  if (points.length < 2) return null;
+
+  const width = 320;
+  const height = 52;
+  const midY = height / 2;
+
+  const coords = movesData.map((m, idx) => {
+    const x = (idx / Math.max(1, movesData.length - 1)) * width;
+    const raw = typeof m.rawEval === "number" ? m.rawEval : 0;
+    const clamped = Math.max(-600, Math.min(600, raw));
+    const y = midY - (clamped / 600) * (midY - 5);
+    return { x, y, ply: m.ply, rating: m.rating };
+  });
+
+  const polyPoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+  const activeCoord = coords[currentPly - 1];
+
+  return (
+    <div style={{ background: "var(--bg-page)", border: "1px solid var(--border)", borderRadius: 9, padding: "4px 6px" }}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        style={{ width: "100%", height: 48, display: "block", cursor: "pointer" }}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+          const targetPly = Math.round(ratio * (movesData.length - 1)) + 1;
+          onSelectMove(targetPly);
+        }}
+      >
+        <line x1={0} y1={midY} x2={width} y2={midY} stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
+        <polyline fill="none" stroke="#e5e7eb" strokeWidth="1.8" points={polyPoints} />
+        {activeCoord && (
+          <>
+            <line x1={activeCoord.x} y1={0} x2={activeCoord.x} y2={height} stroke="#38bdf8" strokeWidth="1.5" />
+            <circle cx={activeCoord.x} cy={activeCoord.y} r="3.5" fill="#38bdf8" />
+          </>
+        )}
+      </svg>
+    </div>
+  );
+}
+
 export default function MoveTable({
   username,
   setUsername,
@@ -54,7 +120,6 @@ export default function MoveTable({
   movesData,
   currentPly,
   onSelectMove,
-  evalWhite,
   status,
   playersInfo,
   detectedOpening,
@@ -69,6 +134,8 @@ export default function MoveTable({
   }
 
   const currentMove = movesData[currentPly - 1];
+  const whiteAcc = calcAccuracy(movesData, "w");
+  const blackAcc = calcAccuracy(movesData, "b");
 
   const jumpToNextMistake = () => {
     const errorGrades = ["Miss", "Mistake", "Blunder"];
@@ -122,11 +189,24 @@ export default function MoveTable({
           </button>
         </div>
       )}
-      <EvalGraph
+      <InlineEvalGraph
         movesData={movesData}
         currentPly={currentPly}
         onSelectMove={onSelectMove}
       />
+
+      {whiteAcc !== null && blackAcc !== null && (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem", fontSize: "0.75rem" }}>
+          <div style={{ background: "var(--bg-elevated)", borderRadius: 8, padding: "0.35rem 0.6rem", display: "flex", justifyContent: "space-between" }}>
+            <span style={{ color: "var(--text-dim)" }}>♔ {playersInfo?.white || "White"}</span>
+            <strong style={{ color: "#fff" }}>{whiteAcc}%</strong>
+          </div>
+          <div style={{ background: "var(--bg-elevated)", borderRadius: 8, padding: "0.35rem 0.6rem", display: "flex", justifyContent: "space-between" }}>
+            <span style={{ color: "var(--text-dim)" }}>♚ {playersInfo?.black || "Black"}</span>
+            <strong style={{ color: "#fff" }}>{blackAcc}%</strong>
+          </div>
+        </div>
+      )}
 
       <div className="coach-callout" style={{ padding: "0.65rem 0.8rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
@@ -163,9 +243,7 @@ export default function MoveTable({
         )}
 
         <div className="coach-callout-msg" style={{ fontSize: "0.84rem" }}>
-          {currentMove?.explanation
-            ? currentMove.explanation
-            : status}
+          {currentMove?.explanation ? currentMove.explanation : status}
         </div>
       </div>
 
