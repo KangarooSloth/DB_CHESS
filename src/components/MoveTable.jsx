@@ -1,35 +1,52 @@
-const RATING_BADGES = {
-  Checkmate: { icon: "#", bg: "#facc15", color: "#111827" },
-  Brilliant: { icon: "!!", bg: "#22d3ee", color: "#083344" },
-  Great: { icon: "!", bg: "#3b82f6", color: "#ffffff" },
-  Best: { icon: "★", bg: "#16a34a", color: "#ffffff" },
-  Good: { icon: "✓", bg: "#22c55e", color: "#052e16" },
-  Book: { icon: "📖", bg: "#a16207", color: "#ffffff" },
-  Forced: { icon: "□", bg: "#64748b", color: "#ffffff" },
-  Interesting: { icon: "!?", bg: "#a855f7", color: "#ffffff" },
-  Inaccuracy: { icon: "?!", bg: "#eab308", color: "#111827" },
-  Miss: { icon: "×", bg: "#fb923c", color: "#111827" },
-  Mistake: { icon: "?", bg: "#f97316", color: "#ffffff" },
-  Blunder: { icon: "??", bg: "#dc2626", color: "#ffffff" },
+import { useState } from "react";
+
+const BADGE_CONFIG = {
+  Checkmate: { icon: "#", bg: "#facc15", color: "#111827", textColor: "#facc15" },
+  Brilliant: { icon: "!!", bg: "#22d3ee", color: "#083344", textColor: "#22d3ee" },
+  Great: { icon: "!", bg: "#60a5fa", color: "#0f172a", textColor: "#60a5fa" },
+  Book: { icon: "📖", bg: "#a16207", color: "#ffffff", textColor: "#d97706" },
+  Best: { icon: "★", bg: "#84cc16", color: "#0f172a", textColor: "#84cc16" },
+  Excellent: { icon: "👍", bg: "#84cc16", color: "#0f172a", textColor: "#84cc16" },
+  Good: { icon: "✓", bg: "#86efac", color: "#052e16", textColor: "#86efac" },
+  Forced: { icon: "□", bg: "#94a3b8", color: "#0f172a", textColor: "#94a3b8" },
+  Interesting: { icon: "!?", bg: "#a855f7", color: "#ffffff", textColor: "#c084fc" },
+  Inaccuracy: { icon: "?!", bg: "#facc15", color: "#111827", textColor: "#facc15" },
+  Mistake: { icon: "?", bg: "#fb923c", color: "#111827", textColor: "#fb923c" },
+  Miss: { icon: "×", bg: "#f87171", color: "#111827", textColor: "#f87171" },
+  Blunder: { icon: "??", bg: "#ef4444", color: "#ffffff", textColor: "#ef4444" },
 };
 
-const ACCURACY_WEIGHTS = {
+const SUMMARY_ROWS = [
+  { key: "Brilliant", label: "Brilliant" },
+  { key: "Great", label: "Great" },
+  { key: "Book", label: "Book" },
+  { key: "Best", label: "Best" },
+  { key: "Excellent", label: "Excellent" },
+  { key: "Good", label: "Good" },
+  { key: "Inaccuracy", label: "Inaccuracy" },
+  { key: "Mistake", label: "Mistake" },
+  { key: "Miss", label: "Miss" },
+  { key: "Blunder", label: "Blunder" },
+];
+
+const FALLBACK_WEIGHTS = {
   Checkmate: 100,
   Brilliant: 100,
   Great: 100,
   Best: 100,
   Book: 100,
   Forced: 100,
-  Good: 90,
-  Interesting: 82,
-  Inaccuracy: 65,
-  Miss: 45,
-  Mistake: 35,
+  Excellent: 94,
+  Good: 84,
+  Interesting: 76,
+  Inaccuracy: 60,
+  Miss: 40,
+  Mistake: 30,
   Blunder: 0,
 };
 
-function renderBadge(rating) {
-  const cfg = RATING_BADGES[rating];
+function CircleBadge({ rating, size = 18 }) {
+  const cfg = BADGE_CONFIG[rating];
   if (!cfg) return null;
   return (
     <span
@@ -38,15 +55,14 @@ function renderBadge(rating) {
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
-        minWidth: 18,
-        height: 18,
-        padding: "0 4px",
-        borderRadius: 5,
-        fontSize: "0.68rem",
-        fontWeight: 800,
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        fontSize: size * 0.56,
+        fontWeight: 900,
         backgroundColor: cfg.bg,
         color: cfg.color,
-        marginLeft: 6,
+        flexShrink: 0,
         lineHeight: 1,
       }}
     >
@@ -57,37 +73,44 @@ function renderBadge(rating) {
 
 function calcAccuracy(moves, color) {
   const graded = moves.filter(
-    (m) => m.color === color && ACCURACY_WEIGHTS[m.rating] !== undefined
+    (m) =>
+      m.color === color &&
+      (typeof m.accuracy === "number" || FALLBACK_WEIGHTS[m.rating] !== undefined)
   );
   if (!graded.length) return null;
-  const sum = graded.reduce((acc, m) => acc + ACCURACY_WEIGHTS[m.rating], 0);
-  return Math.round(sum / graded.length);
+  const sum = graded.reduce(
+    (acc, m) =>
+      acc + (typeof m.accuracy === "number" ? m.accuracy : FALLBACK_WEIGHTS[m.rating]),
+    0
+  );
+  return (sum / graded.length).toFixed(1);
 }
 
-function InlineEvalGraph({ movesData, currentPly, onSelectMove }) {
-  const points = movesData.filter((m) => typeof m.rawEval === "number");
-  if (points.length < 2) return null;
+function ChesscomAreaGraph({ movesData, currentPly, onSelectMove }) {
+  const hasEvals = movesData.some((m) => typeof m.rawEval === "number");
+  if (!hasEvals) return null;
 
-  const width = 320;
-  const height = 52;
+  const width = 340;
+  const height = 56;
   const midY = height / 2;
 
   const coords = movesData.map((m, idx) => {
     const x = (idx / Math.max(1, movesData.length - 1)) * width;
     const raw = typeof m.rawEval === "number" ? m.rawEval : 0;
     const clamped = Math.max(-600, Math.min(600, raw));
-    const y = midY - (clamped / 600) * (midY - 5);
+    const y = midY - (clamped / 600) * (midY - 4);
     return { x, y, ply: m.ply, rating: m.rating };
   });
 
-  const polyPoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-  const activeCoord = coords[currentPly - 1];
+  const linePts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+  const areaPts = `0,${height} ${linePts} ${width},${height}`;
+  const active = coords[currentPly - 1];
 
   return (
-    <div style={{ background: "var(--bg-page)", border: "1px solid var(--border)", borderRadius: 9, padding: "4px 6px" }}>
+    <div style={{ background: "#262421", borderRadius: 8, overflow: "hidden", border: "1px solid var(--border)" }}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        style={{ width: "100%", height: 48, display: "block", cursor: "pointer" }}
+        style={{ width: "100%", height: 54, display: "block", cursor: "pointer" }}
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -95,13 +118,23 @@ function InlineEvalGraph({ movesData, currentPly, onSelectMove }) {
           onSelectMove(targetPly);
         }}
       >
-        <line x1={0} y1={midY} x2={width} y2={midY} stroke="rgba(255,255,255,0.12)" strokeWidth="1" />
-        <polyline fill="none" stroke="#e5e7eb" strokeWidth="1.8" points={polyPoints} />
-        {activeCoord && (
-          <>
-            <line x1={activeCoord.x} y1={0} x2={activeCoord.x} y2={height} stroke="#38bdf8" strokeWidth="1.5" />
-            <circle cx={activeCoord.x} cy={activeCoord.y} r="3.5" fill="#38bdf8" />
-          </>
+        <polygon fill="#f3f4f6" points={areaPts} />
+        <line x1={0} y1={midY} x2={width} y2={midY} stroke="rgba(120,120,120,0.45)" strokeWidth="1" />
+        {coords.map((c, i) => {
+          const dotRatings = ["Brilliant", "Great", "Mistake", "Miss", "Blunder", "Inaccuracy"];
+          if (!dotRatings.includes(c.rating)) return null;
+          return (
+            <circle
+              key={i}
+              cx={c.x}
+              cy={c.y}
+              r="3"
+              fill={BADGE_CONFIG[c.rating]?.bg || "#38bdf8"}
+            />
+          );
+        })}
+        {active && (
+          <line x1={active.x} y1={0} x2={active.x} y2={height} stroke="#38bdf8" strokeWidth="1.8" />
         )}
       </svg>
     </div>
@@ -124,6 +157,8 @@ export default function MoveTable({
   playersInfo,
   detectedOpening,
 }) {
+  const [showSummary, setShowSummary] = useState(true);
+
   const pairs = [];
   for (let i = 0; i < movesData.length; i += 2) {
     pairs.push({
@@ -136,6 +171,10 @@ export default function MoveTable({
   const currentMove = movesData[currentPly - 1];
   const whiteAcc = calcAccuracy(movesData, "w");
   const blackAcc = calcAccuracy(movesData, "b");
+  const isAnalyzed = whiteAcc !== null && blackAcc !== null;
+
+  const countGrade = (color, grade) =>
+    movesData.filter((m) => m.color === color && m.rating === grade).length;
 
   const jumpToNextMistake = () => {
     const errorGrades = ["Miss", "Mistake", "Blunder"];
@@ -151,13 +190,13 @@ export default function MoveTable({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: "0.55rem" }}>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: "0.5rem", overflowY: "auto", paddingRight: 4 }}>
       <div style={{ display: "flex", gap: "0.4rem" }}>
         <input
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           placeholder="Chess.com username..."
-          style={{ flex: 1, minWidth: 0, padding: "0.42rem 0.65rem" }}
+          style={{ flex: 1, minWidth: 0, padding: "0.4rem 0.65rem" }}
           onKeyDown={(e) => e.key === "Enter" && fetchGames()}
         />
         <button onClick={fetchGames} disabled={!username.trim() || isAnalyzing}>
@@ -189,27 +228,86 @@ export default function MoveTable({
           </button>
         </div>
       )}
-      <InlineEvalGraph
+      <ChesscomAreaGraph
         movesData={movesData}
         currentPly={currentPly}
         onSelectMove={onSelectMove}
       />
 
-      {whiteAcc !== null && blackAcc !== null && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.4rem", fontSize: "0.75rem" }}>
-          <div style={{ background: "var(--bg-elevated)", borderRadius: 8, padding: "0.35rem 0.6rem", display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: "var(--text-dim)" }}>♔ {playersInfo?.white || "White"}</span>
-            <strong style={{ color: "#fff" }}>{whiteAcc}%</strong>
+      {isAnalyzed && (
+        <div style={{ background: "#21201d", border: "1px solid var(--border)", borderRadius: 10, padding: "0.55rem 0.7rem" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "82px 1fr 1fr", alignItems: "center", gap: "0.4rem", marginBottom: showSummary ? 8 : 0 }}>
+            <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--text-dim)" }}>
+              <div>Players</div>
+              <div style={{ marginTop: 14 }}>Accuracy</div>
+            </div>
+
+            {[
+              { name: playersInfo?.white || "White", acc: whiteAcc, icon: "♙", bg: "#f3f4f6", fg: "#111827", border: "#84cc16" },
+              { name: playersInfo?.black || "Black", acc: blackAcc, icon: "♟", bg: "#374151", fg: "#f3f4f6", border: "transparent" },
+            ].map((p) => (
+              <div key={p.name} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+                <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#fff", maxWidth: 92, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  {p.name}
+                </div>
+                <div style={{ width: 32, height: 32, borderRadius: 6, background: "#d1d5db", color: "#374151", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.25rem", border: `2px solid ${p.border}` }}>
+                  {p.icon}
+                </div>
+                <div style={{ background: p.bg, color: p.fg, fontWeight: 800, fontSize: "0.8rem", padding: "0.18rem 0.65rem", borderRadius: 6 }}>
+                  {p.acc}
+                </div>
+              </div>
+            ))}
           </div>
-          <div style={{ background: "var(--bg-elevated)", borderRadius: 8, padding: "0.35rem 0.6rem", display: "flex", justifyContent: "space-between" }}>
-            <span style={{ color: "var(--text-dim)" }}>♚ {playersInfo?.black || "Black"}</span>
-            <strong style={{ color: "#fff" }}>{blackAcc}%</strong>
-          </div>
+
+          {showSummary && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.28rem", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 7 }}>
+              {SUMMARY_ROWS.map((row) => {
+                const wCount = countGrade("w", row.key);
+                const bCount = countGrade("b", row.key);
+                const txtCol = BADGE_CONFIG[row.key]?.textColor || "#e5e7eb";
+                return (
+                  <div
+                    key={row.key}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "82px 1fr 24px 1fr",
+                      alignItems: "center",
+                      fontSize: "0.75rem",
+                    }}
+                  >
+                    <span style={{ color: "#d1d5db", fontWeight: 600 }}>{row.label}</span>
+                    <span style={{ textAlign: "center", fontWeight: 800, color: txtCol }}>{wCount}</span>
+                    <div style={{ display: "flex", justifyContent: "center" }}>
+                      <CircleBadge rating={row.key} size={17} />
+                    </div>
+                    <span style={{ textAlign: "center", fontWeight: 800, color: txtCol }}>{bCount}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowSummary((s) => !s)}
+            style={{
+              width: "100%",
+              marginTop: 5,
+              padding: "0.15rem",
+              fontSize: "0.72rem",
+              background: "transparent",
+              border: "none",
+              color: "var(--text-dim)",
+            }}
+          >
+            {showSummary ? "▲ Hide Breakdown" : "▼ Show Move Breakdown"}
+          </button>
         </div>
       )}
 
-      <div className="coach-callout" style={{ padding: "0.65rem 0.8rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+      <div className="coach-callout" style={{ padding: "0.6rem 0.75rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 3 }}>
           <span className="coach-callout-tag" style={{ margin: 0 }}>
             {currentMove
               ? `${currentMove.color === "w" ? "WHITE" : "BLACK"} ${
@@ -224,8 +322,8 @@ export default function MoveTable({
               type="button"
               onClick={jumpToNextMistake}
               style={{
-                padding: "0.2rem 0.55rem",
-                fontSize: "0.72rem",
+                padding: "0.18rem 0.5rem",
+                fontSize: "0.7rem",
                 background: "rgba(251, 146, 60, 0.18)",
                 color: "#fb923c",
                 border: "1px solid rgba(251, 146, 60, 0.35)",
@@ -237,17 +335,17 @@ export default function MoveTable({
         </div>
 
         {detectedOpening && (
-          <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "#60a5fa", marginBottom: 4 }}>
+          <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#60a5fa", marginBottom: 3 }}>
             📖 {detectedOpening.name}
           </div>
         )}
 
-        <div className="coach-callout-msg" style={{ fontSize: "0.84rem" }}>
+        <div className="coach-callout-msg" style={{ fontSize: "0.82rem" }}>
           {currentMove?.explanation ? currentMove.explanation : status}
         </div>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", paddingRight: 4, display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.22rem" }}>
         {pairs.map((p) => {
           const isWhiteActive = currentPly === p.white.ply;
           const isBlackActive = p.black && currentPly === p.black.ply;
@@ -256,31 +354,32 @@ export default function MoveTable({
               key={p.num}
               style={{
                 display: "grid",
-                gridTemplateColumns: "34px 1fr 1fr",
+                gridTemplateColumns: "32px 1fr 1fr",
                 alignItems: "center",
                 background: "var(--bg-elevated)",
-                borderRadius: 8,
-                padding: "0.35rem 0.5rem",
-                fontSize: "0.84rem",
+                borderRadius: 7,
+                padding: "0.3rem 0.45rem",
+                fontSize: "0.82rem",
               }}
             >
-              <span style={{ color: "var(--text-dim)", fontSize: "0.76rem" }}>{p.num}.</span>
+              <span style={{ color: "var(--text-dim)", fontSize: "0.74rem" }}>{p.num}.</span>
 
               <div
                 onClick={() => onSelectMove(p.white.ply)}
                 style={{
                   cursor: "pointer",
-                  padding: "0.24rem 0.45rem",
+                  padding: "0.22rem 0.4rem",
                   borderRadius: 6,
                   fontWeight: 700,
                   background: isWhiteActive ? "rgba(59, 130, 246, 0.25)" : "transparent",
                   color: isWhiteActive ? "#60a5fa" : "#fff",
                   display: "flex",
                   alignItems: "center",
+                  gap: 6,
                 }}
               >
                 <span>{p.white.san}</span>
-                {renderBadge(p.white.rating)}
+                <CircleBadge rating={p.white.rating} size={17} />
               </div>
 
               {p.black ? (
@@ -288,17 +387,18 @@ export default function MoveTable({
                   onClick={() => onSelectMove(p.black.ply)}
                   style={{
                     cursor: "pointer",
-                    padding: "0.24rem 0.45rem",
+                    padding: "0.22rem 0.4rem",
                     borderRadius: 6,
                     fontWeight: 700,
                     background: isBlackActive ? "rgba(59, 130, 246, 0.25)" : "transparent",
                     color: isBlackActive ? "#60a5fa" : "#fff",
                     display: "flex",
                     alignItems: "center",
+                    gap: 6,
                   }}
                 >
                   <span>{p.black.san}</span>
-                  {renderBadge(p.black.rating)}
+                  <CircleBadge rating={p.black.rating} size={17} />
                 </div>
               ) : (
                 <div />

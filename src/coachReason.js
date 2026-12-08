@@ -70,11 +70,15 @@ export function explainMoveReason({
   }
 
   if (rating === "Best") {
-    return `⭐ Best Move — Top choice! Keeps your pieces active and well-coordinated.`;
+    return `⭐ Best Move — Top engine choice! Keeps your pieces active and well-coordinated.`;
+  }
+
+  if (rating === "Excellent") {
+    return `👍 Excellent Move — Very strong choice! Almost identical in strength to ${bestReadable || "the top engine move"}.`;
   }
 
   if (rating === "Good") {
-    return `👍 Solid Option — ${playedReadable} is completely playable! ${altNote}`;
+    return `✓ Good / Solid Option — ${playedReadable} is completely playable! ${altNote}`;
   }
 
   if (rating === "Interesting") {
