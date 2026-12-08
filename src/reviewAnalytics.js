@@ -59,20 +59,21 @@ function isRealTacticalSacrifice(fenBefore, playedSan, plyIndex, bestEp, playedE
 export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase, bestEp }) {
   if (inBook || isExactBest) return 100;
 
-  // In already-lost positions (bestEp < 25%), non-best moves cannot score 100%
   if (bestEp < 25) {
-    const lostCap = Math.max(35, 68 - epLoss * 2.5);
-    return lostCap;
+    return Math.max(8, 62 - epLoss * 3.2);
   }
 
-  if (epLoss <= 0.4) return 100;
+  if (epLoss <= 0.5) return 100;
 
-  const decayRate =
-    phase === "Opening" ? 0.044 : phase === "Endgame" ? 0.052 : 0.048;
+  // Steepened penalty on Mistakes/Misses/Blunders (epLoss > 12) to match Chess.com CAPS2
+  const baseDecay =
+    phase === "Opening" ? 0.046 : phase === "Endgame" ? 0.056 : 0.052;
+  const decayRate = epLoss > 12 ? baseDecay * 1.45 : baseDecay;
 
   const raw = 103.1668 * Math.exp(-decayRate * epLoss) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }
+
 
 
 // Strictly Chess.com's exact 10 move classifications:
@@ -121,10 +122,10 @@ export function classifyMoveGrade({
     (bestEp >= 72 || (typeof mateInBefore === "number" && mateInBefore > 0)) &&
     playedEp >= 38;
 
-  const bestMax = ctx.phase === "Endgame" ? 1.0 : 1.5;
-  const excellentMax = ctx.phase === "Opening" ? 4.8 : 4.2;
-  const goodMax = ctx.isEarlyOpening ? 10.5 : 8.8;
-  const inaccuracyMax = 14.5;
+  const bestMax = ctx.phase === "Endgame" ? 1.2 : 1.8;
+  const excellentMax = ctx.phase === "Opening" ? 7.5 : 6.2;
+  const goodMax = ctx.isEarlyOpening ? 14.5 : 13.0;
+  const inaccuracyMax = 18.0;
   const mistakeMax = 33.0;
   const isLostPosition = bestEp < 25;
 
@@ -168,6 +169,7 @@ export function classifyMoveGrade({
     playedEp,
   };
 }
+
 
 export function calculatePlayerCapsAccuracy(moves, color, phaseFilter = null) {
   const allGraded = moves.filter((m) => typeof m.accuracy === "number");

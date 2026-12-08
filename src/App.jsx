@@ -448,7 +448,7 @@ export default function App() {
       const isWhite = i % 2 === 1;
       setStatus(`Coach is analyzing move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 13);
+      const before = await evaluateFen(fens[i - 1], 10);
       const playedUci = playedUcis[i - 1];
       const isExactBest = playedUci === before.bestMove;
 
@@ -458,10 +458,11 @@ export default function App() {
         moverScoreAfter = before.scoreCp;
         mateInAfter = before.mateIn;
       } else {
-        const after = await evaluateFen(fens[i], 13);
+        const after = await evaluateFen(fens[i], 10);
         moverScoreAfter = -after.scoreCp;
         mateInAfter = typeof after.mateIn === "number" ? -after.mateIn : null;
       }
+
 
       const currentWhite = isWhite ? moverScoreAfter : -moverScoreAfter;
       const prevMoverCp = isWhite ? prevWhiteCp : -prevWhiteCp;
