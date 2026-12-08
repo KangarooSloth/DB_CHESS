@@ -36,12 +36,12 @@ const FALLBACK_WEIGHTS = {
   Best: 100,
   Book: 100,
   Forced: 100,
-  Excellent: 94,
-  Good: 84,
-  Interesting: 76,
-  Inaccuracy: 60,
-  Miss: 40,
-  Mistake: 30,
+  Excellent: 92,
+  Good: 80,
+  Interesting: 72,
+  Inaccuracy: 55,
+  Miss: 30,
+  Mistake: 25,
   Blunder: 0,
 };
 
@@ -87,16 +87,16 @@ function calcAccuracy(moves, color) {
     const acc =
       typeof m.accuracy === "number" ? m.accuracy : FALLBACK_WEIGHTS[m.rating];
     const swing = typeof m.winSwing === "number" ? m.winSwing : 0;
-    const weight = 1 + Math.min(3.5, swing / 8);
+    const weight = 1 + Math.min(5, swing / 4);
 
     weightedSum += acc * weight;
     totalWeight += weight;
-    harmonicSum += weight / Math.max(8, acc);
+    harmonicSum += weight / Math.max(4, acc);
   }
 
   const weightedMean = weightedSum / totalWeight;
   const harmonicMean = totalWeight / harmonicSum;
-  const finalAcc = weightedMean * 0.55 + harmonicMean * 0.45;
+  const finalAcc = weightedMean * 0.4 + harmonicMean * 0.6;
   return finalAcc.toFixed(1);
 }
 
