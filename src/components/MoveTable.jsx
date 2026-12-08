@@ -5,15 +5,12 @@ import {
 } from "../reviewAnalytics";
 
 const BADGE_CONFIG = {
-  Checkmate: { icon: "#", bg: "#facc15", color: "#111827", textColor: "#facc15" },
   Brilliant: { icon: "!!", bg: "#22d3ee", color: "#083344", textColor: "#22d3ee" },
   Great: { icon: "!", bg: "#60a5fa", color: "#0f172a", textColor: "#60a5fa" },
   Book: { icon: "📖", bg: "#a16207", color: "#ffffff", textColor: "#d97706" },
   Best: { icon: "★", bg: "#84cc16", color: "#0f172a", textColor: "#84cc16" },
   Excellent: { icon: "👍", bg: "#84cc16", color: "#0f172a", textColor: "#84cc16" },
   Good: { icon: "✓", bg: "#86efac", color: "#052e16", textColor: "#86efac" },
-  Forced: { icon: "□", bg: "#94a3b8", color: "#0f172a", textColor: "#94a3b8" },
-  Interesting: { icon: "!?", bg: "#a855f7", color: "#ffffff", textColor: "#c084fc" },
   Inaccuracy: { icon: "?!", bg: "#facc15", color: "#111827", textColor: "#facc15" },
   Mistake: { icon: "?", bg: "#fb923c", color: "#111827", textColor: "#fb923c" },
   Miss: { icon: "×", bg: "#f87171", color: "#111827", textColor: "#f87171" },
@@ -201,12 +198,12 @@ export default function MoveTable({
           </button>
         </div>
       )}
+
       <ChesscomAreaGraph
         movesData={movesData}
         currentPly={currentPly}
         onSelectMove={onSelectMove}
       />
-
       {isAnalyzed && (
         <div style={{ background: "#21201d", border: "1px solid var(--border)", borderRadius: 10, padding: "0.55rem 0.7rem" }}>
           <div style={{ display: "grid", gridTemplateColumns: "82px 1fr 1fr", alignItems: "center", gap: "0.4rem", marginBottom: showSummary ? 8 : 0 }}>
@@ -258,6 +255,42 @@ export default function MoveTable({
                   </div>
                 );
               })}
+
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.24rem",
+                  marginTop: 5,
+                  paddingTop: 6,
+                  borderTop: "1px solid rgba(255,255,255,0.08)",
+                }}
+              >
+                {["Opening", "Middlegame", "Endgame"].map((ph) => {
+                  const wPh = calculatePlayerCapsAccuracy(movesData, "w", ph);
+                  const bPh = calculatePlayerCapsAccuracy(movesData, "b", ph);
+                  if (!wPh && !bPh) return null;
+                  return (
+                    <div
+                      key={ph}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "82px 1fr 1fr",
+                        alignItems: "center",
+                        fontSize: "0.72rem",
+                      }}
+                    >
+                      <span style={{ color: "var(--text-dim)", fontWeight: 600 }}>{ph}</span>
+                      <span style={{ textAlign: "center", fontWeight: 700, color: "#e5e7eb" }}>
+                        {wPh ? `${wPh}%` : "—"}
+                      </span>
+                      <span style={{ textAlign: "center", fontWeight: 700, color: "#e5e7eb" }}>
+                        {bPh ? `${bPh}%` : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

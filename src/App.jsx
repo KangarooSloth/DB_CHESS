@@ -46,7 +46,6 @@ export default function App() {
       return "";
     }
   });
-
   const [games, setGames] = useState([]);
   const [playersInfo, setPlayersInfo] = useState(null);
   const [fens, setFens] = useState([new Chess().fen()]);
@@ -179,7 +178,6 @@ export default function App() {
       .eq("id", profile.id)
       .then(() => {});
   }, [drillStreak, botElo, drillElo]);
-
   useEffect(() => {
     if (!isPlaying) return;
     const timer = setInterval(() => {
@@ -206,69 +204,44 @@ export default function App() {
     }
   }, [currentPly, movesData, exploreFen]);
 
-  const evaluateFen = (fen, depth = 12, multiPv = 1) =>
+  const evaluateFen = (fen, depth = 13) =>
     new Promise((resolve) => {
       let bestMove = "";
       let scoreCp = 0;
       let mateIn = null;
-      let maxDepthSeen = 0;
-      let topMoves = {};
       let done = false;
       let isArmed = false;
 
       const finish = () => {
         if (done) return;
         done = true;
-        const candidates = Object.values(topMoves);
-        resolve({ scoreCp, bestMove, mateIn, candidates });
+        resolve({ scoreCp, bestMove, mateIn });
       };
 
-      const timer = setTimeout(finish, 3500);
+      const timer = setTimeout(finish, 3200);
 
       engineRef.current.onmessage = (e) => {
         const line = e.data;
         if (line === "readyok") {
           isArmed = true;
-          engineRef.current.postMessage(`setoption name MultiPV value ${multiPv}`);
           engineRef.current.postMessage(`position fen ${fen}`);
           engineRef.current.postMessage(`go depth ${depth}`);
           return;
         }
         if (!isArmed) return;
 
-        if (line.includes("score cp") || line.includes("score mate")) {
-          const depthMatch = line.match(/\bdepth (\d+)/);
-          const curDepth = depthMatch ? parseInt(depthMatch[1], 10) : 0;
-          if (curDepth > maxDepthSeen) {
-            maxDepthSeen = curDepth;
-            topMoves = {};
+        if (line.includes("score cp")) {
+          const m = line.match(/score cp (-?\d+)/);
+          if (m) {
+            scoreCp = parseInt(m[1], 10);
+            mateIn = null;
           }
-          if (curDepth < maxDepthSeen) return;
-
-          const pvMatch = line.match(/multipv (\d+)/);
-          const pvIdx = pvMatch ? parseInt(pvMatch[1], 10) : 1;
-
-          let cp = 0;
-          let mVal = null;
-          if (line.includes("score cp")) {
-            const m = line.match(/score cp (-?\d+)/);
-            if (m) cp = parseInt(m[1], 10);
-          } else if (line.includes("score mate")) {
-            const m = line.match(/score mate (-?\d+)/);
-            if (m) {
-              mVal = parseInt(m[1], 10);
-              const dist = Math.min(15, Math.abs(mVal));
-              cp = mVal > 0 ? 10000 - dist * 10 : -10000 + dist * 10;
-            }
-          }
-
-          const moveMatch = line.match(/ pv ([a-h][1-8][a-h][1-8][qrbn]?)/);
-          if (moveMatch) {
-            topMoves[pvIdx] = { uci: moveMatch[1], cp, mateIn: mVal };
-          }
-          if (pvIdx === 1) {
-            scoreCp = cp;
-            mateIn = mVal;
+        } else if (line.includes("score mate")) {
+          const m = line.match(/score mate (-?\d+)/);
+          if (m) {
+            mateIn = parseInt(m[1], 10);
+            const dist = Math.min(15, Math.abs(mateIn));
+            scoreCp = mateIn > 0 ? 10000 - dist * 10 : -10000 + dist * 10;
           }
         }
 
@@ -288,7 +261,7 @@ export default function App() {
     setBotStatus(`Bot (${eloValue} Elo) is thinking...`);
 
     engineRef.current.postMessage(`setoption name Skill Level value ${config.skill}`);
-    const { scoreCp, bestMove } = await evaluateFen(currentChess.fen(), config.depth, 1);
+    const { scoreCp, bestMove } = await evaluateFen(currentChess.fen(), config.depth);
 
     if (bestMove && bestMove.length >= 4) {
       const botMoveObj = currentChess.move({
@@ -364,8 +337,8 @@ export default function App() {
     setPlayersInfo({
       white: resolvedSide === "w" ? label : `Bot (${botElo})`,
       black: resolvedSide === "b" ? label : `Bot (${botElo})`,
-      whiteElo: resolvedSide === "w" ? botElo : botElo,
-      blackElo: resolvedSide === "b" ? botElo : botElo,
+      whiteElo: botElo,
+      blackElo: botElo,
       reviewOrientation: resolvedSide === "w" ? "white" : "black",
       pgnOpening: null,
     });
@@ -457,10 +430,12 @@ export default function App() {
     setIsAnalyzing(true);
 
     engineRef.current.postMessage("stop");
+    engineRef.current.postMessage("setoption name MultiPV value 1");
     engineRef.current.postMessage("setoption name Skill Level value 20");
     engineRef.current.postMessage("ucinewgame");
 
     const updatedMoves = [...movesData];
+    let prevWhiteCp = 20;
 
     const uciTracker = new Chess();
     const playedUcis = movesData.map((m) => {
@@ -472,7 +447,7 @@ export default function App() {
       const isWhite = i % 2 === 1;
       setStatus(`Coach is analyzing move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 12, 2);
+      const before = await evaluateFen(fens[i - 1], 13);
       const playedUci = playedUcis[i - 1];
       const isExactBest = playedUci === before.bestMove;
 
@@ -482,14 +457,14 @@ export default function App() {
         moverScoreAfter = before.scoreCp;
         mateInAfter = before.mateIn;
       } else {
-        const after = await evaluateFen(fens[i], 12, 1);
+        const after = await evaluateFen(fens[i], 13);
         moverScoreAfter = -after.scoreCp;
         mateInAfter = typeof after.mateIn === "number" ? -after.mateIn : null;
       }
 
       const currentWhite = isWhite ? moverScoreAfter : -moverScoreAfter;
+      const prevMoverCp = isWhite ? prevWhiteCp : -prevWhiteCp;
       const sanPrefix = movesData.slice(0, i).map((m) => m.san);
-      const secondBest = before.candidates[1];
       const mateInBefore = typeof before.mateIn === "number" ? before.mateIn : null;
 
       const graded = classifyMoveGrade({
@@ -499,7 +474,7 @@ export default function App() {
         bestMoveUci: before.bestMove,
         bestCp: before.scoreCp,
         moverScoreAfter,
-        secondBestCp: secondBest?.cp,
+        prevMoverCp,
         mateInBefore,
         plyIndex: i,
         sanPrefix,
@@ -517,8 +492,6 @@ export default function App() {
       });
 
       const hideBestArrow = [
-        "Checkmate",
-        "Forced",
         "Book",
         "Brilliant",
         "Great",
@@ -541,9 +514,9 @@ export default function App() {
 
       setMovesData([...updatedMoves]);
       setEvalWhite(currentWhite);
+      prevWhiteCp = currentWhite;
     }
 
-    engineRef.current.postMessage("setoption name MultiPV value 1");
     setStatus("Review finished! Click the graph or ⚡ Next Mistake.");
     setIsAnalyzing(false);
   };
@@ -848,7 +821,7 @@ export default function App() {
     setLiveHint("Coach thinking...");
 
     engineRef.current.postMessage("setoption name Skill Level value 20");
-    evaluateFen(newFen, 11, 1).then(({ scoreCp, bestMove }) => {
+    evaluateFen(newFen, 11).then(({ scoreCp, bestMove }) => {
       const isWhiteTurn = chess.turn() === "w";
       const whiteScore = isWhiteTurn ? scoreCp : -scoreCp;
       setEvalWhite(whiteScore);

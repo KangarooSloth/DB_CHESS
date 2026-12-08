@@ -1,6 +1,8 @@
 import { Chess } from "chess.js";
 import { isBookPosition } from "./openings";
 
+const PIECE_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+
 export function cpToExpectedPoints(cp) {
   const clamped = Math.max(-1000, Math.min(1000, cp));
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
@@ -13,7 +15,7 @@ export function analyzeBoardContext(fen, plyIndex, sanPrefix) {
   const inBook = isBookPosition(sanPrefix);
 
   let phase = "Middlegame";
-  if (inBook || plyIndex <= 12) {
+  if (inBook || plyIndex <= 10) {
     phase = "Opening";
   } else if (majorMinor <= 6 || allPieces <= 12) {
     phase = "Endgame";
@@ -28,21 +30,44 @@ export function analyzeBoardContext(fen, plyIndex, sanPrefix) {
   };
 }
 
-export function computeMoveCapsAccuracy({
-  epLoss,
-  inBook,
-  isExactBest,
-  phase,
-}) {
+function isRealTacticalSacrifice(fenBefore, playedSan, plyIndex, bestEp, playedEp) {
+  if (plyIndex <= 8) return false;
+  if (playedEp < 65 || bestEp > 95) return false;
+
+  try {
+    const chess = new Chess(fenBefore);
+    const mover = chess.turn();
+    const moveObj = chess.move(playedSan);
+    if (!moveObj || !["n", "b", "r", "q"].includes(moveObj.piece)) return false;
+
+    const movedVal = PIECE_VAL[moveObj.piece];
+    const capturedVal = moveObj.captured ? PIECE_VAL[moveObj.captured] : 0;
+    if (movedVal - capturedVal < 2) return false;
+
+    const oppMoves = chess.moves({ verbose: true });
+    const capturesOnDest = oppMoves.filter((m) => m.to === moveObj.to && m.captured);
+    if (!capturesOnDest.length) return false;
+
+    const cheapestAttacker = Math.min(...capturesOnDest.map((m) => PIECE_VAL[m.piece]));
+    const isDefended = chess.isAttacked(moveObj.to, mover);
+    return !isDefended || cheapestAttacker < movedVal;
+  } catch {
+    return false;
+  }
+}
+
+export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase }) {
   if (inBook || isExactBest || epLoss <= 0.4) return 100;
 
   const decayRate =
-    phase === "Opening" ? 0.041 : phase === "Endgame" ? 0.047 : 0.04354;
+    phase === "Opening" ? 0.044 : phase === "Endgame" ? 0.052 : 0.048;
 
   const raw = 103.1668 * Math.exp(-decayRate * epLoss) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }
 
+// Strictly Chess.com's exact 10 move classifications:
+// Brilliant, Great, Book, Best, Excellent, Good, Inaccuracy, Mistake, Miss, Blunder
 export function classifyMoveGrade({
   fenBefore,
   playedSan,
@@ -50,7 +75,7 @@ export function classifyMoveGrade({
   bestMoveUci,
   bestCp,
   moverScoreAfter,
-  secondBestCp,
+  prevMoverCp,
   mateInBefore,
   plyIndex,
   sanPrefix,
@@ -58,63 +83,49 @@ export function classifyMoveGrade({
   const ctx = analyzeBoardContext(fenBefore, plyIndex, sanPrefix);
   const chessBefore = new Chess(fenBefore);
   const legalMovesCount = chessBefore.moves().length;
-  const moveObj = chessBefore.move(playedSan);
+  const inCheckBefore = chessBefore.inCheck();
+  chessBefore.move(playedSan);
   const isCheckmateMove = chessBefore.isCheckmate();
-  const givesCheck = chessBefore.inCheck();
 
-  const isExactBest = playedUci === bestMoveUci;
+  const isExactBest = playedUci === bestMoveUci || isCheckmateMove;
   const bestEp = cpToExpectedPoints(bestCp);
-  const playedEp = cpToExpectedPoints(moverScoreAfter);
+  const playedEp = isCheckmateMove ? 100 : cpToExpectedPoints(moverScoreAfter);
   const epLoss = Math.max(0, bestEp - playedEp);
 
-  const secondBestEp =
-    typeof secondBestCp === "number" ? cpToExpectedPoints(secondBestCp) : playedEp;
-  const gapToSecond = bestEp - secondBestEp;
-
+  const prevEp = typeof prevMoverCp === "number" ? cpToExpectedPoints(prevMoverCp) : bestEp;
+  const isCriticalTurnaround = bestEp - prevEp >= 14 && bestEp >= 55 && bestEp <= 92;
   const isOnlyGoodMove =
-    (isExactBest || epLoss <= 1.2) && gapToSecond >= 14 && plyIndex > 4;
+    isExactBest &&
+    !isCheckmateMove &&
+    plyIndex > 6 &&
+    !ctx.inBook &&
+    legalMovesCount > 1 &&
+    (isCriticalTurnaround || (inCheckBefore && legalMovesCount <= 4));
 
-  const isSacrifice =
-    moveObj &&
-    ["n", "b", "r", "q"].includes(moveObj.piece) &&
-    !moveObj.captured &&
-    plyIndex > 8 &&
-    playedEp >= 68;
+  const isBrilliant =
+    isExactBest &&
+    !isCheckmateMove &&
+    isRealTacticalSacrifice(fenBefore, playedSan, plyIndex, bestEp, playedEp);
 
   const isMissedWin =
     epLoss >= 11 &&
-    (bestEp >= 75 || (typeof mateInBefore === "number" && mateInBefore > 0)) &&
-    playedEp >= 40;
+    (bestEp >= 72 || (typeof mateInBefore === "number" && mateInBefore > 0)) &&
+    playedEp >= 38;
 
-  const bestMax = ctx.phase === "Endgame" ? 1.2 : 1.8;
-  const excellentMax =
-    ctx.phase === "Opening" ? 5.2 : ctx.phase === "Endgame" ? 3.8 : 4.5;
-  const goodMax = ctx.isEarlyOpening
-    ? 11.5
-    : ctx.phase === "Endgame"
-    ? 7.8
-    : 9.2;
-  const inaccuracyMax = ctx.phase === "Opening" ? 15.5 : 13.5;
-  const mistakeMax = ctx.phase === "Endgame" ? 20.0 : 22.0;
-
-  const isSharpInteresting =
-    epLoss > excellentMax &&
-    epLoss <= goodMax + 1.5 &&
-    !ctx.isEarlyOpening &&
-    (givesCheck || Boolean(moveObj?.captured));
+  const bestMax = ctx.phase === "Endgame" ? 1.0 : 1.5;
+  const excellentMax = ctx.phase === "Opening" ? 4.8 : 4.2;
+  const goodMax = ctx.isEarlyOpening ? 10.5 : 8.8;
+  const inaccuracyMax = 14.5;
+  const mistakeMax = 33.0;
 
   let rating = "Best";
-  if (isCheckmateMove) {
-    rating = "Checkmate";
-  } else if (legalMovesCount === 1) {
-    rating = "Forced";
-  } else if (ctx.inBook) {
+  if (ctx.inBook) {
     rating = "Book";
-  } else if (isOnlyGoodMove && isSacrifice) {
+  } else if (isBrilliant) {
     rating = "Brilliant";
   } else if (isOnlyGoodMove) {
     rating = "Great";
-  } else if (isExactBest || epLoss <= bestMax) {
+  } else if (isExactBest || legalMovesCount === 1 || epLoss <= bestMax) {
     rating = "Best";
   } else if (epLoss <= excellentMax) {
     rating = "Excellent";
@@ -122,8 +133,6 @@ export function classifyMoveGrade({
     rating = "Good";
   } else if (isMissedWin) {
     rating = "Miss";
-  } else if (isSharpInteresting) {
-    rating = "Interesting";
   } else if (epLoss > mistakeMax) {
     rating = "Blunder";
   } else if (epLoss > inaccuracyMax) {
@@ -135,7 +144,7 @@ export function classifyMoveGrade({
   const accuracy = computeMoveCapsAccuracy({
     epLoss,
     inBook: ctx.inBook,
-    isExactBest,
+    isExactBest: isExactBest || legalMovesCount === 1,
     phase: ctx.phase,
   });
 
@@ -149,30 +158,42 @@ export function classifyMoveGrade({
   };
 }
 
-export function calculatePlayerCapsAccuracy(moves, color) {
-  const graded = moves.filter(
-    (m) => m.color === color && typeof m.accuracy === "number"
-  );
-  if (!graded.length) return null;
+export function calculatePlayerCapsAccuracy(moves, color, phaseFilter = null) {
+  const allGraded = moves.filter((m) => typeof m.accuracy === "number");
+  if (!allGraded.length) return null;
+
+  const eps = allGraded.map((m) => cpToExpectedPoints(m.rawEval || 0));
 
   let weightedSum = 0;
   let totalWeight = 0;
   let powerSum = 0;
+  let count = 0;
 
-  for (const m of graded) {
-    const acc = m.accuracy;
-    const swing = typeof m.winSwing === "number" ? m.winSwing : 0;
-    const weight = 1 + Math.min(2.5, swing / 10);
+  allGraded.forEach((m, idx) => {
+    if (m.color !== color) return;
+    if (phaseFilter && m.phase !== phaseFilter) return;
 
-    weightedSum += acc * weight;
+    const start = Math.max(0, idx - 2);
+    const end = Math.min(eps.length - 1, idx + 2);
+    const slice = eps.slice(start, end + 1);
+    const mean = slice.reduce((a, b) => a + b, 0) / slice.length;
+    const variance =
+      slice.reduce((acc, val) => acc + Math.pow(val - mean, 2), 0) / slice.length;
+    const stdev = Math.sqrt(variance);
+
+    const weight = Math.max(0.5, Math.min(3.0, 0.75 + stdev / 11));
+
+    weightedSum += m.accuracy * weight;
     totalWeight += weight;
-    powerSum += weight * Math.pow(acc / 100, 1.35);
-  }
+    powerSum += weight * Math.pow(m.accuracy / 100, 1.35);
+    count += 1;
+  });
+
+  if (!count || totalWeight === 0) return null;
 
   const weightedMean = weightedSum / totalWeight;
   const powerMean = Math.pow(powerSum / totalWeight, 1 / 1.35) * 100;
-
-  const finalScore = weightedMean * 0.65 + powerMean * 0.35;
+  const finalScore = weightedMean * 0.6 + powerMean * 0.4;
   return finalScore.toFixed(1);
 }
 

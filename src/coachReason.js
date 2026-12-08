@@ -49,14 +49,6 @@ export function explainMoveReason({
     ? `${bestReadable} is one of several strong next moves here.`
     : "Several solid developing moves work well here.";
 
-  if (rating === "Checkmate") {
-    return `👑 Checkmate! — ${playedReadable} traps the opponent's King and wins the game!`;
-  }
-
-  if (rating === "Forced") {
-    return `🛡️ Forced Move — ${playedReadable} was your only legal move in this position!`;
-  }
-
   if (rating === "Book") {
     return `📖 Book Move — Standard ${phase.toLowerCase()} theory that develops smoothly and fights for the center.`;
   }
@@ -70,6 +62,14 @@ export function explainMoveReason({
   }
 
   if (rating === "Best") {
+    try {
+      const cAfter = new Chess(fenAfter);
+      if (cAfter.isCheckmate()) {
+        return `👑 Best Move (Checkmate!) — ${playedReadable} traps the opponent's King and wins the game!`;
+      }
+    } catch {
+      // Ignore
+    }
     return `⭐ Best Move — Top engine choice! Keeps your pieces active and well-coordinated.`;
   }
 
@@ -78,11 +78,7 @@ export function explainMoveReason({
   }
 
   if (rating === "Good") {
-    return `✓ Good / Solid Option — ${playedReadable} is completely playable! ${altNote}`;
-  }
-
-  if (rating === "Interesting") {
-    return `⁉️ Interesting / Sharp Try — ${playedReadable} creates practical complications and attacks, though ${bestReadable || "a quieter move"} was slightly cleaner.`;
+    return `✓ Good Move — ${playedReadable} is completely playable! ${altNote}`;
   }
 
   if (rating === "Miss") {
@@ -105,25 +101,25 @@ export function explainMoveReason({
   }
 
   if (rating === "Inaccuracy") {
-    return `⚠️ Category: Slow / Passive Move — Safe enough, though ${bestReadable || "a more active move"} would have put more pressure on the opponent.`;
+    return `⚠️ Inaccuracy — Safe enough, though ${bestReadable || "a more active move"} would have put more pressure on the opponent.`;
   }
 
   if (rating === "Mistake") {
     if (materialLost >= 1) {
-      return `❌ Category: Dropped Material — Allows the opponent to win a pawn or trade favorably. ${bestReadable ? `${bestReadable} kept your material safe.` : ""}`;
+      return `❌ Mistake (Dropped Material) — Allows the opponent to win a pawn or trade favorably. ${bestReadable ? `${bestReadable} kept your material safe.` : ""}`;
     }
     if (phase === "Opening") {
-      return `❌ Category: Opening Slip — Falls behind in development or gives up central control. ${bestReadable ? `${bestReadable} was much more natural.` : ""}`;
+      return `❌ Mistake (Opening Slip) — Falls behind in development or gives up central control. ${bestReadable ? `${bestReadable} was much more natural.` : ""}`;
     }
-    return `❌ Category: Positional Slip — Weakens key squares and lets the opponent take over. ${bestReadable ? `${bestReadable} kept tighter control.` : ""}`;
+    return `❌ Mistake — Weakens key squares and lets the opponent take over. ${bestReadable ? `${bestReadable} kept tighter control.` : ""}`;
   }
 
   if (typeof mateInAfter === "number" && mateInAfter < 0) {
-    return `💥 Category: Checkmate Danger — Allows a forced checkmate! ${bestReadable ? `${bestReadable} was needed to defend your King.` : ""}`;
+    return `💥 Blunder (Checkmate Danger) — Allows a forced checkmate! ${bestReadable ? `${bestReadable} was needed to defend your King.` : ""}`;
   }
   if (materialLost >= 3) {
-    return `💥 Category: Hung Piece — Leaves a valuable piece undefended or walks into a tactic. ${bestReadable ? `${bestReadable} kept everything protected.` : ""}`;
+    return `💥 Blunder (Hung Piece) — Leaves a valuable piece undefended or walks into a tactic. ${bestReadable ? `${bestReadable} kept everything protected.` : ""}`;
   }
 
-  return `💥 Category: Major Tactical Mistake — Gives the opponent a decisive advantage. ${bestReadable ? `${bestReadable} was the saving move.` : ""}`;
+  return `💥 Blunder — Gives the opponent a decisive advantage. ${bestReadable ? `${bestReadable} was the saving move.` : ""}`;
 }
