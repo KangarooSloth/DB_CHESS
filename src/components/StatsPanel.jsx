@@ -7,12 +7,24 @@ function toSyntheticEmail(rawUsername) {
   return `${clean}@kangaroochess.app`;
 }
 
+function clampEloToSlider(rawRating) {
+  const num = Number(rawRating);
+  if (!num || Number.isNaN(num)) return null;
+  const rounded = Math.round(num / 100) * 100;
+  return Math.max(400, Math.min(2400, rounded));
+}
+
 export default function StatsPanel({
   profile,
   onSaveProfile,
   onClearProfile,
   username,
   setUsername,
+  onAutoFetchGames,
+  botElo = 800,
+  setBotElo,
+  drillElo = 1100,
+  setDrillElo,
   drillStreak = 0,
   onJumpToDrill,
   onClose,
@@ -33,9 +45,9 @@ export default function StatsPanel({
   const [statsError, setStatsError] = useState("");
   const [weaknessReport, setWeaknessReport] = useState(null);
 
-  const loadChesscomStats = async (targetUser) => {
+  const loadChesscomStats = async (targetUser, autoSyncElo = false) => {
     const clean = (targetUser || "").trim().toLowerCase();
-    if (!clean) return;
+    if (!clean) return null;
     setIsLoadingStats(true);
     setStatsError("");
 
@@ -51,23 +63,39 @@ export default function StatsPanel({
       const profJson = await profRes.json();
       const statJson = statRes.ok ? await statRes.json() : {};
 
+      const rapid = statJson.chess_rapid?.last?.rating;
+      const blitz = statJson.chess_blitz?.last?.rating;
+      const bullet = statJson.chess_bullet?.last?.rating;
+
       setAvatarUrl(profJson.avatar || "");
       setRatings({
-        rapid: statJson.chess_rapid?.last?.rating || "—",
-        blitz: statJson.chess_blitz?.last?.rating || "—",
-        bullet: statJson.chess_bullet?.last?.rating || "—",
+        rapid: rapid || "—",
+        blitz: blitz || "—",
+        bullet: bullet || "—",
       });
       setWeaknessReport(scanData);
+      setIsLoadingStats(false);
+
+      if (autoSyncElo) {
+        const matched = clampEloToSlider(rapid || blitz || bullet);
+        if (matched) {
+          setBotElo?.(matched);
+          setDrillElo?.(matched);
+          return matched;
+        }
+      }
+      return null;
     } catch (err) {
       setStatsError(err.message);
+      setIsLoadingStats(false);
+      return null;
     }
-    setIsLoadingStats(false);
   };
 
   useEffect(() => {
     if (profile?.chessUsername) {
       setScoutInput(profile.chessUsername);
-      loadChesscomStats(profile.chessUsername);
+      loadChesscomStats(profile.chessUsername, false);
     }
   }, [profile?.chessUsername]);
 
@@ -97,11 +125,27 @@ export default function StatsPanel({
         if (error) throw error;
         if (!data?.user) throw new Error("Sign up failed. Try another username.");
 
+        const linkedHandle = chessLinkInput.trim();
+        let syncedBotElo = botElo;
+        let syncedDrillElo = drillElo;
+
+        if (linkedHandle) {
+          setUsername(linkedHandle);
+          onAutoFetchGames?.(linkedHandle);
+          const detectedElo = await loadChesscomStats(linkedHandle, true);
+          if (detectedElo) {
+            syncedBotElo = detectedElo;
+            syncedDrillElo = detectedElo;
+          }
+        }
+
         const newProfileRow = {
           id: data.user.id,
           account_username: cleanAcc,
-          chess_username: chessLinkInput.trim(),
+          chess_username: linkedHandle,
           saved_streak: drillStreak,
+          bot_elo: syncedBotElo,
+          drill_elo: syncedDrillElo,
         };
 
         const { error: profErr } = await supabase
@@ -109,17 +153,14 @@ export default function StatsPanel({
           .upsert(newProfileRow);
         if (profErr) throw profErr;
 
-        const mapped = {
+        onSaveProfile({
           id: data.user.id,
           accountUsername: cleanAcc,
-          chessUsername: chessLinkInput.trim(),
+          chessUsername: linkedHandle,
           savedStreak: drillStreak,
-        };
-        onSaveProfile(mapped);
-        if (mapped.chessUsername) {
-          setUsername(mapped.chessUsername);
-          loadChesscomStats(mapped.chessUsername);
-        }
+          botElo: syncedBotElo,
+          drillElo: syncedDrillElo,
+        });
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({
           email,
@@ -138,11 +179,18 @@ export default function StatsPanel({
           accountUsername: profRow?.account_username || cleanAcc,
           chessUsername: profRow?.chess_username || "",
           savedStreak: profRow?.saved_streak || 0,
+          botElo: profRow?.bot_elo || 800,
+          drillElo: profRow?.drill_elo || 1100,
         };
+
         onSaveProfile(mapped);
+        setBotElo?.(mapped.botElo);
+        setDrillElo?.(mapped.drillElo);
+
         if (mapped.chessUsername) {
           setUsername(mapped.chessUsername);
-          loadChesscomStats(mapped.chessUsername);
+          onAutoFetchGames?.(mapped.chessUsername);
+          loadChesscomStats(mapped.chessUsername, false);
         }
       }
       setPassword("");
@@ -156,25 +204,45 @@ export default function StatsPanel({
     e.preventDefault();
     if (!profile) return;
     const cleanChess = chessLinkInput.trim();
-    const updated = { ...profile, chessUsername: cleanChess };
+    let nextBotElo = botElo;
+    let nextDrillElo = drillElo;
 
-    if (supabase && profile.id) {
-      await supabase
-        .from("profiles")
-        .update({ chess_username: cleanChess, updated_at: new Date().toISOString() })
-        .eq("id", profile.id);
-    }
-
-    onSaveProfile(updated);
     setUsername(cleanChess);
     setIsLinkingChess(false);
+
     if (cleanChess) {
-      loadChesscomStats(cleanChess);
+      onAutoFetchGames?.(cleanChess);
+      const detectedElo = await loadChesscomStats(cleanChess, true);
+      if (detectedElo) {
+        nextBotElo = detectedElo;
+        nextDrillElo = detectedElo;
+      }
     } else {
       setRatings(null);
       setWeaknessReport(null);
       setAvatarUrl("");
     }
+
+    const updated = {
+      ...profile,
+      chessUsername: cleanChess,
+      botElo: nextBotElo,
+      drillElo: nextDrillElo,
+    };
+
+    if (supabase && profile.id) {
+      await supabase
+        .from("profiles")
+        .update({
+          chess_username: cleanChess,
+          bot_elo: nextBotElo,
+          drill_elo: nextDrillElo,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", profile.id);
+    }
+
+    onSaveProfile(updated);
   };
 
   const handleSignOut = async () => {
@@ -373,11 +441,11 @@ export default function StatsPanel({
             onChange={(e) => setScoutInput(e.target.value)}
             placeholder="Scan any Chess.com username..."
             style={{ flex: 1, minWidth: 0, padding: "0.38rem 0.6rem", fontSize: "0.78rem" }}
-            onKeyDown={(e) => e.key === "Enter" && loadChesscomStats(scoutInput)}
+            onKeyDown={(e) => e.key === "Enter" && loadChesscomStats(scoutInput, false)}
           />
           <button
             type="button"
-            onClick={() => loadChesscomStats(scoutInput)}
+            onClick={() => loadChesscomStats(scoutInput, false)}
             disabled={!scoutInput.trim() || isLoadingStats}
             style={{ padding: "0.38rem 0.7rem", fontSize: "0.75rem", flexShrink: 0 }}
           >

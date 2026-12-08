@@ -56,7 +56,7 @@ export default function App() {
   const [status, setStatus] = useState("Search a Chess.com player to load games.");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-  const [botElo, setBotElo] = useState(800);
+  const [botElo, setBotElo] = useState(() => profile?.botElo || 800);
   const [sideMode, setSideMode] = useState("w");
   const [playerSide, setPlayerSide] = useState("w");
   const [isBotGameActive, setIsBotGameActive] = useState(false);
@@ -74,7 +74,7 @@ export default function App() {
   const [drillMessage, setDrillMessage] = useState("");
   const [drillWhy, setDrillWhy] = useState("");
   const [drillHintArrow, setDrillHintArrow] = useState(null);
-  const [drillElo, setDrillElo] = useState(1100);
+  const [drillElo, setDrillElo] = useState(() => profile?.drillElo || 1100);
   const [drillStreak, setDrillStreak] = useState(() => profile?.savedStreak || 0);
   const [autoNextDrill, setAutoNextDrill] = useState(true);
   const [drillSupport, setDrillSupport] = useState("full");
@@ -95,15 +95,34 @@ export default function App() {
   const handleSaveProfile = (newProf) => {
     setProfile(newProf);
     localStorage.setItem("kangaroo_chess_profile", JSON.stringify(newProf));
-    if (typeof newProf?.savedStreak === "number") {
-      setDrillStreak(newProf.savedStreak);
-    }
+    if (typeof newProf?.savedStreak === "number") setDrillStreak(newProf.savedStreak);
+    if (typeof newProf?.botElo === "number") setBotElo(newProf.botElo);
+    if (typeof newProf?.drillElo === "number") setDrillElo(newProf.drillElo);
+    if (newProf?.chessUsername) setUsername(newProf.chessUsername);
   };
 
   const handleClearProfile = () => {
     setProfile(null);
     localStorage.removeItem("kangaroo_chess_profile");
   };
+  const fetchGamesForUser = async (targetUser) => {
+    const cleanUser = (targetUser || username).trim().toLowerCase();
+    if (!cleanUser) return;
+    setStatus(`Fetching games for ${cleanUser}...`);
+    try {
+      const base = ["https://", "api.", "chess.com", "/pub/player/"].join("");
+      const archRes = await fetch(base + cleanUser + "/games/archives");
+      if (!archRes.ok) throw new Error("Player not found");
+      const { archives } = await archRes.json();
+      const gamesRes = await fetch(archives[archives.length - 1]);
+      const data = await gamesRes.json();
+      setGames(data.games.slice(-15).reverse());
+      setStatus("Select a game from the dropdown.");
+    } catch (err) {
+      setStatus(`Error: ${err.message}`);
+    }
+  };
+
   useEffect(() => {
     const worker = new Worker("/stockfish.js");
     worker.postMessage("uci");
@@ -111,7 +130,11 @@ export default function App() {
     return () => worker.terminate();
   }, []);
 
+  // Auto-restore Supabase session & pre-load linked games + synced Elos
   useEffect(() => {
+    if (profile?.chessUsername) {
+      fetchGamesForUser(profile.chessUsername);
+    }
     if (!supabase) return;
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!session?.user) return;
@@ -126,23 +149,38 @@ export default function App() {
           accountUsername: profRow.account_username,
           chessUsername: profRow.chess_username || "",
           savedStreak: profRow.saved_streak || 0,
+          botElo: profRow.bot_elo || 800,
+          drillElo: profRow.drill_elo || 1100,
         };
         handleSaveProfile(synced);
-        if (synced.chessUsername) setUsername(synced.chessUsername);
+        if (synced.chessUsername) {
+          fetchGamesForUser(synced.chessUsername);
+        }
       }
     });
   }, []);
 
+  // Sync drill streak, Bot Elo & Opening Elo straight to Supabase whenever changed
   useEffect(() => {
     if (!profile?.id || !supabase) return;
-    const updated = { ...profile, savedStreak: drillStreak };
+    const updated = {
+      ...profile,
+      savedStreak: drillStreak,
+      botElo,
+      drillElo,
+    };
     localStorage.setItem("kangaroo_chess_profile", JSON.stringify(updated));
     supabase
       .from("profiles")
-      .update({ saved_streak: drillStreak, updated_at: new Date().toISOString() })
+      .update({
+        saved_streak: drillStreak,
+        bot_elo: botElo,
+        drill_elo: drillElo,
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", profile.id)
       .then(() => {});
-  }, [drillStreak]);
+  }, [drillStreak, botElo, drillElo]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -327,23 +365,6 @@ export default function App() {
     } else {
       const prefix = sideMode === "random" ? "Coin flip: You are White! " : "Match started! ";
       setBotStatus(`${prefix}Your turn to move.`);
-    }
-  };
-
-  const fetchGames = async () => {
-    setStatus(`Fetching games for ${username}...`);
-    try {
-      const cleanUser = username.trim().toLowerCase();
-      const base = ["https://", "api.", "chess.com", "/pub/player/"].join("");
-      const archRes = await fetch(base + cleanUser + "/games/archives");
-      if (!archRes.ok) throw new Error("Player not found");
-      const { archives } = await archRes.json();
-      const gamesRes = await fetch(archives[archives.length - 1]);
-      const data = await gamesRes.json();
-      setGames(data.games.slice(-15).reverse());
-      setStatus("Select a game from the dropdown.");
-    } catch (err) {
-      setStatus(`Error: ${err.message}`);
     }
   };
 
@@ -966,6 +987,11 @@ export default function App() {
               onClearProfile={handleClearProfile}
               username={username}
               setUsername={setUsername}
+              onAutoFetchGames={fetchGamesForUser}
+              botElo={botElo}
+              setBotElo={setBotElo}
+              drillElo={drillElo}
+              setDrillElo={setDrillElo}
               drillStreak={drillStreak}
               onJumpToDrill={(drillName) => {
                 setActiveTab("openings");
@@ -1058,7 +1084,7 @@ export default function App() {
                 <MoveTable
                   username={username}
                   setUsername={setUsername}
-                  fetchGames={fetchGames}
+                  fetchGames={() => fetchGamesForUser(username)}
                   games={games}
                   onSelectGame={handleSelectGame}
                   analyzeGame={analyzeGame}
