@@ -206,7 +206,7 @@ export default function App() {
     }
   }, [currentPly, movesData, exploreFen]);
 
-  const evaluateFen = (fen, depth = 13, multiPv = 1) =>
+  const evaluateFen = (fen, depth = 12, multiPv = 1) =>
     new Promise((resolve) => {
       let bestMove = "";
       let scoreCp = 0;
@@ -214,6 +214,7 @@ export default function App() {
       let maxDepthSeen = 0;
       let topMoves = {};
       let done = false;
+      let isArmed = false;
 
       const finish = () => {
         if (done) return;
@@ -222,11 +223,19 @@ export default function App() {
         resolve({ scoreCp, bestMove, mateIn, candidates });
       };
 
-      const timer = setTimeout(finish, 3200);
+      const timer = setTimeout(finish, 3500);
 
-      engineRef.current.postMessage("stop");
       engineRef.current.onmessage = (e) => {
         const line = e.data;
+        if (line === "readyok") {
+          isArmed = true;
+          engineRef.current.postMessage(`setoption name MultiPV value ${multiPv}`);
+          engineRef.current.postMessage(`position fen ${fen}`);
+          engineRef.current.postMessage(`go depth ${depth}`);
+          return;
+        }
+        if (!isArmed) return;
+
         if (line.includes("score cp") || line.includes("score mate")) {
           const depthMatch = line.match(/\bdepth (\d+)/);
           const curDepth = depthMatch ? parseInt(depthMatch[1], 10) : 0;
@@ -271,9 +280,7 @@ export default function App() {
         }
       };
 
-      engineRef.current.postMessage(`setoption name MultiPV value ${multiPv}`);
-      engineRef.current.postMessage(`position fen ${fen}`);
-      engineRef.current.postMessage(`go depth ${depth}`);
+      engineRef.current.postMessage("isready");
     });
   const triggerBotMove = async (currentChess, historyFens, historyMoves, eloValue) => {
     const config = getBotConfigFromElo(eloValue);
@@ -474,7 +481,7 @@ export default function App() {
       const isWhite = i % 2 === 1;
       setStatus(`Coach is analyzing move ${i} of ${fens.length - 1}...`);
 
-      const before = await evaluateFen(fens[i - 1], 14, 3);
+      const before = await evaluateFen(fens[i - 1], 12, 2);
       const playedUci = playedUcis[i - 1];
       const isExactBest = playedUci === before.bestMove;
 
@@ -484,7 +491,7 @@ export default function App() {
         moverScoreAfter = before.scoreCp;
         mateInAfter = before.mateIn;
       } else {
-        const after = await evaluateFen(fens[i], 13, 1);
+        const after = await evaluateFen(fens[i], 12, 1);
         moverScoreAfter = -after.scoreCp;
         mateInAfter = typeof after.mateIn === "number" ? -after.mateIn : null;
       }
