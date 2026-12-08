@@ -4,7 +4,7 @@ import { isBookPosition } from "./openings";
 const PIECE_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
 export function cpToExpectedPoints(cp) {
-  const clamped = Math.max(-1000, Math.min(1000, cp));
+  const clamped = Math.max(-1200, Math.min(1200, cp));
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
 }
 
@@ -56,28 +56,24 @@ function isRealTacticalSacrifice(fenBefore, playedSan, plyIndex, bestEp, playedE
   }
 }
 
-export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase, bestEp }) {
-  if (inBook || isExactBest) return 100;
+export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase }) {
+  if (inBook || isExactBest || epLoss <= 0.4) return 100;
+  if (epLoss >= 19) return 0;
 
-  if (bestEp < 25) {
-    return Math.max(8, 62 - epLoss * 3.2);
+  // Keep Best / Excellent / Good (epLoss <= 11) high for solid games
+  if (epLoss <= 11) {
+    const gentleDecay =
+      phase === "Opening" ? 0.038 : phase === "Endgame" ? 0.045 : 0.042;
+    const raw = 103.1668 * Math.exp(-gentleDecay * epLoss) - 3.1669;
+    return Math.max(58, Math.min(100, raw));
   }
 
-  if (epLoss <= 0.5) return 100;
-
-  // Steepened penalty on Mistakes/Misses/Blunders (epLoss > 12) to match Chess.com CAPS2
-  const baseDecay =
-    phase === "Opening" ? 0.046 : phase === "Endgame" ? 0.056 : 0.052;
-  const decayRate = epLoss > 12 ? baseDecay * 1.45 : baseDecay;
-
-  const raw = 103.1668 * Math.exp(-decayRate * epLoss) - 3.1669;
-  return Math.max(0, Math.min(100, raw));
+  // Steep drop from 58% down to 0% across Inaccuracy / Mistake / Miss / Blunder (11 -> 19)
+  const severeRatio = (epLoss - 11) / 8;
+  return Math.max(0, 58 * Math.pow(1 - severeRatio, 1.5));
 }
 
 
-
-// Strictly Chess.com's exact 10 move classifications:
-// Brilliant, Great, Book, Best, Excellent, Good, Inaccuracy, Mistake, Miss, Blunder
 export function classifyMoveGrade({
   fenBefore,
   playedSan,
@@ -87,6 +83,7 @@ export function classifyMoveGrade({
   moverScoreAfter,
   prevMoverCp,
   mateInBefore,
+  mateInAfter,
   plyIndex,
   sanPrefix,
 }) {
@@ -100,7 +97,18 @@ export function classifyMoveGrade({
   const isExactBest = playedUci === bestMoveUci || isCheckmateMove;
   const bestEp = cpToExpectedPoints(bestCp);
   const playedEp = isCheckmateMove ? 100 : cpToExpectedPoints(moverScoreAfter);
-  const epLoss = Math.max(0, bestEp - playedEp);
+  const cpLoss = Math.max(0, bestCp - moverScoreAfter);
+  const effectiveCpLoss = !isExactBest && Math.abs(bestCp) > 400 ? cpLoss / 80 : 0;
+  let epLoss = Math.max(0, bestEp - playedEp, effectiveCpLoss);
+
+  const hadForcedMate = typeof mateInBefore === "number" && mateInBefore > 0;
+  const keptForcedMate = typeof mateInAfter === "number" && mateInAfter > 0;
+  const lostForcedMate = hadForcedMate && !isCheckmateMove && !keptForcedMate;
+  if (lostForcedMate) {
+    epLoss = Math.max(epLoss, 12.5);
+  } else if (hadForcedMate && keptForcedMate && mateInAfter > mateInBefore + 2) {
+    epLoss = Math.max(epLoss, 3.5);
+  }
 
   const prevEp = typeof prevMoverCp === "number" ? cpToExpectedPoints(prevMoverCp) : bestEp;
   const isCriticalTurnaround = bestEp - prevEp >= 14 && bestEp >= 55 && bestEp <= 92;
@@ -118,16 +126,14 @@ export function classifyMoveGrade({
     isRealTacticalSacrifice(fenBefore, playedSan, plyIndex, bestEp, playedEp);
 
   const isMissedWin =
-    epLoss >= 11 &&
-    (bestEp >= 72 || (typeof mateInBefore === "number" && mateInBefore > 0)) &&
-    playedEp >= 38;
+    !isExactBest &&
+    (lostForcedMate || (epLoss >= 11 && bestEp >= 74 && playedEp >= 42));
 
-  const bestMax = ctx.phase === "Endgame" ? 1.2 : 1.8;
-  const excellentMax = ctx.phase === "Opening" ? 7.5 : 6.2;
-  const goodMax = ctx.isEarlyOpening ? 14.5 : 13.0;
+  const bestMax = 0.6;
+  const excellentMax = ctx.phase === "Opening" ? 6.5 : 5.5;
+  const goodMax = ctx.isEarlyOpening ? 14.0 : 12.5;
   const inaccuracyMax = 18.0;
   const mistakeMax = 33.0;
-  const isLostPosition = bestEp < 25;
 
   let rating = "Best";
   if (ctx.inBook) {
@@ -136,9 +142,9 @@ export function classifyMoveGrade({
     rating = "Brilliant";
   } else if (isOnlyGoodMove) {
     rating = "Great";
-  } else if (isExactBest || legalMovesCount === 1 || (!isLostPosition && epLoss <= bestMax)) {
+  } else if (isExactBest || legalMovesCount === 1 || epLoss <= bestMax) {
     rating = "Best";
-  } else if (!isLostPosition && epLoss <= excellentMax) {
+  } else if (epLoss <= excellentMax) {
     rating = "Excellent";
   } else if (epLoss <= goodMax) {
     rating = "Good";
@@ -157,7 +163,6 @@ export function classifyMoveGrade({
     inBook: ctx.inBook,
     isExactBest: isExactBest || legalMovesCount === 1,
     phase: ctx.phase,
-    bestEp,
   });
 
   return {
@@ -169,7 +174,6 @@ export function classifyMoveGrade({
     playedEp,
   };
 }
-
 
 export function calculatePlayerCapsAccuracy(moves, color, phaseFilter = null) {
   const allGraded = moves.filter((m) => typeof m.accuracy === "number");
@@ -206,7 +210,7 @@ export function calculatePlayerCapsAccuracy(moves, color, phaseFilter = null) {
 
   const weightedMean = weightedSum / totalWeight;
   const powerMean = Math.pow(powerSum / totalWeight, 1 / 1.35) * 100;
-  const finalScore = weightedMean * 0.6 + powerMean * 0.4;
+  const finalScore = weightedMean * 0.5 + powerMean * 0.5;
   return finalScore.toFixed(1);
 }
 
