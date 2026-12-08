@@ -4,7 +4,7 @@ import { isBookPosition } from "./openings";
 const PIECE_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
 export function cpToExpectedPoints(cp) {
-  const clamped = Math.max(-1200, Math.min(1200, cp));
+  const clamped = Math.max(-1000, Math.min(1000, cp));
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
 }
 
@@ -57,22 +57,21 @@ function isRealTacticalSacrifice(fenBefore, playedSan, plyIndex, bestEp, playedE
 }
 
 export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase }) {
-  if (inBook || isExactBest || epLoss <= 0.4) return 100;
-  if (epLoss >= 19) return 0;
+  if (inBook || isExactBest || epLoss <= 0.25) return 100;
+  if (epLoss >= 16.5) return 0;
 
-  // Keep Best / Excellent / Good (epLoss <= 11) high for solid games
-  if (epLoss <= 11) {
+  // High accuracy for Excellent & Good (epLoss <= 9.5) -> keeps Game 2 at ~74% / ~65%
+  if (epLoss <= 9.5) {
     const gentleDecay =
-      phase === "Opening" ? 0.038 : phase === "Endgame" ? 0.045 : 0.042;
+      phase === "Opening" ? 0.036 : phase === "Endgame" ? 0.044 : 0.04;
     const raw = 103.1668 * Math.exp(-gentleDecay * epLoss) - 3.1669;
-    return Math.max(58, Math.min(100, raw));
+    return Math.max(62, Math.min(97, raw));
   }
 
-  // Steep drop from 58% down to 0% across Inaccuracy / Mistake / Miss / Blunder (11 -> 19)
-  const severeRatio = (epLoss - 11) / 8;
-  return Math.max(0, 58 * Math.pow(1 - severeRatio, 1.5));
+  // Steep drop from 35% to 0% across Inaccuracy / Mistake / Miss / Blunder (9.5 -> 16.5)
+  const severeRatio = (epLoss - 9.5) / 7.0;
+  return Math.max(0, 35 * Math.pow(1 - severeRatio, 1.8));
 }
-
 
 export function classifyMoveGrade({
   fenBefore,
@@ -98,16 +97,21 @@ export function classifyMoveGrade({
   const bestEp = cpToExpectedPoints(bestCp);
   const playedEp = isCheckmateMove ? 100 : cpToExpectedPoints(moverScoreAfter);
   const cpLoss = Math.max(0, bestCp - moverScoreAfter);
-  const effectiveCpLoss = !isExactBest && Math.abs(bestCp) > 400 ? cpLoss / 80 : 0;
+  // Prevent sigmoid flattening at +/-9.0 from turning non-best moves into 0.0 epLoss
+   const effectiveCpLoss =
+    !isExactBest && Math.abs(bestCp) > 400
+      ? Math.min(9.0, Math.max(1.2, cpLoss / 65))
+      : 0;
+
   let epLoss = Math.max(0, bestEp - playedEp, effectiveCpLoss);
 
-  const hadForcedMate = typeof mateInBefore === "number" && mateInBefore > 0;
+  const hadForcedMate =
+    typeof mateInBefore === "number" && mateInBefore > 0 && mateInBefore <= 3;
   const keptForcedMate = typeof mateInAfter === "number" && mateInAfter > 0;
-  const lostForcedMate = hadForcedMate && !isCheckmateMove && !keptForcedMate;
+  const lostForcedMate =
+    hadForcedMate && !isCheckmateMove && !keptForcedMate && playedEp < 85;
   if (lostForcedMate) {
     epLoss = Math.max(epLoss, 12.5);
-  } else if (hadForcedMate && keptForcedMate && mateInAfter > mateInBefore + 2) {
-    epLoss = Math.max(epLoss, 3.5);
   }
 
   const prevEp = typeof prevMoverCp === "number" ? cpToExpectedPoints(prevMoverCp) : bestEp;
@@ -127,13 +131,15 @@ export function classifyMoveGrade({
 
   const isMissedWin =
     !isExactBest &&
-    (lostForcedMate || (epLoss >= 11 && bestEp >= 74 && playedEp >= 42));
+    (lostForcedMate ||
+      (epLoss >= 11 && bestEp >= 74 && playedEp >= 42 && playedEp < 82));
 
-  const bestMax = 0.6;
-  const excellentMax = ctx.phase === "Opening" ? 6.5 : 5.5;
-  const goodMax = ctx.isEarlyOpening ? 14.0 : 12.5;
-  const inaccuracyMax = 18.0;
-  const mistakeMax = 33.0;
+  // Best is only awarded to exact engine best move (or <0.35% EP in balanced positions)
+  const bestMax = Math.abs(bestCp) > 350 ? 0.0 : 0.35;
+  const excellentMax = ctx.phase === "Opening" ? 5.8 : 4.8;
+  const goodMax = ctx.isEarlyOpening ? 12.0 : 10.5;
+  const inaccuracyMax = 15.5;
+  const mistakeMax = 28.0;
 
   let rating = "Best";
   if (ctx.inBook) {
@@ -198,7 +204,10 @@ export function calculatePlayerCapsAccuracy(moves, color, phaseFilter = null) {
       slice.reduce((acc, val) => acc + Math.pow(val - mean, 2), 0) / slice.length;
     const stdev = Math.sqrt(variance);
 
-    const weight = Math.max(0.5, Math.min(3.0, 0.75 + stdev / 11));
+    let weight = Math.max(0.5, Math.min(3.0, 0.75 + stdev / 11));
+    if (Math.abs(m.rawEval || 0) > 650) {
+      weight *= 0.65;
+    }
 
     weightedSum += m.accuracy * weight;
     totalWeight += weight;
