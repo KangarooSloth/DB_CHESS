@@ -1,45 +1,38 @@
 import { Chess } from "chess.js";
+import { formatSanReadable } from "./openings";
 
-const PIECE_LABEL = {
-  p: "Pawn",
-  n: "Knight",
-  b: "Bishop",
-  r: "Rook",
-  q: "Queen",
-  k: "King",
-};
+const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
-const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-
-// Translates a UCI move (e.g. "g1f3") into "Nf3 (Knight to f3)"
-export function formatUciMove(fen, uciMove) {
-  if (!uciMove || uciMove.length < 4) return "";
-  try {
-    const chess = new Chess(fen);
-    const move = chess.move({
-      from: uciMove.slice(0, 2),
-      to: uciMove.slice(2, 4),
-      promotion: uciMove[4] || "q",
-    });
-    if (!move) return uciMove.toUpperCase();
-
-    if (move.san === "O-O") return "O-O (Castle Kingside)";
-    if (move.san === "O-O-O") return "O-O-O (Castle Queenside)";
-
-    const piece = PIECE_LABEL[move.piece] || "Piece";
-    const action = move.captured ? `takes on ${move.to}` : `to ${move.to}`;
-    const checkNote = chess.isCheckmate()
-      ? " with Checkmate"
-      : chess.inCheck()
-      ? " with Check"
-      : "";
-    return `${move.san} (${piece} ${action}${checkNote})`;
-  } catch {
-    return uciMove.toUpperCase();
+function countMaterial(fen, color) {
+  const board = fen.split(" ")[0];
+  let total = 0;
+  for (const ch of board) {
+    const lower = ch.toLowerCase();
+    if (!PIECE_VALUES[lower]) continue;
+    const isWhite = ch === ch.toUpperCase();
+    if ((color === "w" && isWhite) || (color === "b" && !isWhite)) {
+      total += PIECE_VALUES[lower];
+    }
   }
+  return total;
 }
 
-// Generates a plain-English explanation of WHY a move was good, great, or a mistake
+function uciToReadable(fenBefore, uci) {
+  if (!uci || uci.length < 4) return "";
+  try {
+    const chess = new Chess(fenBefore);
+    const mv = chess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci[4] || "q",
+    });
+    if (mv) return formatSanReadable(mv.san);
+  } catch {
+    // Fallback below
+  }
+  return `${uci.slice(0, 2).toUpperCase()} to ${uci.slice(2, 4).toUpperCase()}`;
+}
+
 export function explainMoveReason({
   fenBefore,
   fenAfter,
@@ -50,91 +43,83 @@ export function explainMoveReason({
   mateInBefore,
   mateInAfter,
 }) {
+  const playedReadable = formatSanReadable(playedSan);
+  const bestReadable = uciToReadable(fenBefore, bestUci);
+  const altNote = bestReadable
+    ? `${bestReadable} is one of several strong next moves here.`
+    : "Several solid developing moves work well here.";
+
+  if (rating === "Checkmate") {
+    return `👑 Checkmate! — ${playedReadable} traps the opponent's King and wins the game!`;
+  }
+
+  if (rating === "Forced") {
+    return `🛡️ Forced Move — ${playedReadable} was your only legal move in this position!`;
+  }
+
   if (rating === "Book") {
-    return `Standard opening theory — ${playedSan} develops smoothly and follows established lines.`;
+    return `📖 Book Move — Standard ${phase.toLowerCase()} theory that develops smoothly and fights for the center.`;
   }
 
+  if (rating === "Brilliant") {
+    return `💎 Brilliant Move!! — ${playedReadable} is a bold tactical sacrifice that breaks open the opponent's position!`;
+  }
+
+  if (rating === "Great") {
+    return `🌟 Great Move! — ${playedReadable} was the only move that keeps the advantage or solves the threat.`;
+  }
+
+  if (rating === "Best") {
+    return `⭐ Best Move — Top choice! Keeps your pieces active and well-coordinated.`;
+  }
+
+  if (rating === "Good") {
+    return `👍 Solid Option — ${playedReadable} is completely playable! ${altNote}`;
+  }
+
+  if (rating === "Interesting") {
+    return `⁉️ Interesting / Sharp Try — ${playedReadable} creates practical complications and attacks, though ${bestReadable || "a quieter move"} was slightly cleaner.`;
+  }
+
+  if (rating === "Miss") {
+    if (typeof mateInBefore === "number" && mateInBefore > 0) {
+      return `🎯 Missed Checkmate — Your position is still fine, but you had a forced checkmate starting with ${bestReadable}!`;
+    }
+    return `🎯 Missed Win — You didn't hang anything, but you missed a winning tactic! ${bestReadable ? `${bestReadable} would have won material or taken full control.` : ""}`;
+  }
+
+  let materialLost = 0;
   try {
-    const before = new Chess(fenBefore);
-    const after = new Chess(fenAfter);
-    const playedMove = before.move(playedSan);
-
-    // Check what the engine's #1 move would have done
-    const altChess = new Chess(fenBefore);
-    const bestMoveObj =
-      bestUci && bestUci.length >= 4
-        ? altChess.move({
-            from: bestUci.slice(0, 2),
-            to: bestUci.slice(2, 4),
-            promotion: bestUci[4] || "q",
-          })
-        : null;
-
-    const bestReadable = bestUci ? formatUciMove(fenBefore, bestUci) : "";
-
-    // 1. Great / Brilliant / Best moves
-    if (rating === "Great" || rating === "Best") {
-      if (after.isCheckmate()) {
-        return `Checkmate! ${playedSan} finishes the game cleanly.`;
-      }
-      if (typeof mateInAfter === "number" && mateInAfter > 0 && mateInAfter <= 15) {
-        return `${rating === "Great" ? "! Only move — " : ""}Forces checkmate in ${mateInAfter} moves!`;
-      }
-      if (playedSan === "O-O" || playedSan === "O-O-O") {
-        return `Tucks your King safely away and connects your Rooks for the ${phase.toLowerCase()}.`;
-      }
-      if (playedMove?.captured) {
-        const victim = PIECE_LABEL[playedMove.captured] || "piece";
-        return `${rating === "Great" ? "! Great find — " : ""}Wins the opponent's ${victim} on ${playedMove.to} cleanly.`;
-      }
-      if (after.inCheck()) {
-        return `${rating === "Great" ? "! Sharp check — " : ""}${playedSan} puts the enemy King under immediate pressure.`;
-      }
-      if (rating === "Great") {
-        return `! Great move — ${playedSan} was the only move that keeps full control here.`;
-      }
-      if (phase === "Endgame") {
-        return `Clean endgame technique with ${playedSan}, keeping your pieces active.`;
-      }
-      return `Solid ${phase.toLowerCase()} play with ${playedSan}, maintaining a strong position.`;
-    }
-
-    // 2. Inaccuracy / Mistake / Blunder — diagnose what went wrong!
-    // A) Missed forced mate (up to Mate in 15)
-    if (typeof mateInBefore === "number" && mateInBefore > 0 && mateInBefore <= 15) {
-      return `You had a forced Checkmate in ${mateInBefore} moves! Playing ${bestReadable} kept the winning attack alive.`;
-    }
-
-    // B) Allowed opponent a forced mate (up to Mate in 15)
-    if (typeof mateInAfter === "number" && mateInAfter < 0 && Math.abs(mateInAfter) <= 15) {
-      return `Allows the opponent a forced Checkmate in ${Math.abs(mateInAfter)}! ${bestReadable} was needed to defend.`;
-    }
-
-    // C) Left a piece undefended / hung a piece on the next move
-    const oppReplies = after.moves({ verbose: true });
-    const biggestCapture = oppReplies
-      .filter((m) => m.captured && PIECE_VALUE[m.captured] >= 3)
-      .sort((a, b) => PIECE_VALUE[b.captured] - PIECE_VALUE[a.captured])[0];
-
-    if (biggestCapture) {
-      const hungPiece = PIECE_LABEL[biggestCapture.captured];
-      return `Leaves your ${hungPiece} on ${biggestCapture.to} vulnerable to capture! Better was ${bestReadable}.`;
-    }
-
-    // D) Missed capturing a free / high-value piece
-    if (bestMoveObj?.captured && PIECE_VALUE[bestMoveObj.captured] >= 3 && !playedMove?.captured) {
-      const targetPiece = PIECE_LABEL[bestMoveObj.captured];
-      return `Missed a chance to win the opponent's ${targetPiece} with ${bestReadable}.`;
-    }
-
-    // E) Missed castling when King is still in the center
-    if (bestMoveObj && (bestMoveObj.san === "O-O" || bestMoveObj.san === "O-O-O")) {
-      return `Your King needed safety — ${bestReadable} gets your King out of the center.`;
-    }
-
-    // F) General positional / tactical improvement
-    return `Gives the opponent counterplay. ${bestReadable} keeps stronger control of the ${phase.toLowerCase()}.`;
+    const cBefore = new Chess(fenBefore);
+    const moverColor = cBefore.turn();
+    const oppColor = moverColor === "w" ? "b" : "w";
+    const diffBefore = countMaterial(fenBefore, moverColor) - countMaterial(fenBefore, oppColor);
+    const diffAfter = countMaterial(fenAfter, moverColor) - countMaterial(fenAfter, oppColor);
+    materialLost = Math.max(0, diffBefore - diffAfter);
   } catch {
-    return bestUci ? `Better was ${formatUciMove(fenBefore, bestUci)}.` : "Look for a more active continuation.";
+    materialLost = 0;
   }
+
+  if (rating === "Inaccuracy") {
+    return `⚠️ Category: Slow / Passive Move — Safe enough, though ${bestReadable || "a more active move"} would have put more pressure on the opponent.`;
+  }
+
+  if (rating === "Mistake") {
+    if (materialLost >= 1) {
+      return `❌ Category: Dropped Material — Allows the opponent to win a pawn or trade favorably. ${bestReadable ? `${bestReadable} kept your material safe.` : ""}`;
+    }
+    if (phase === "Opening") {
+      return `❌ Category: Opening Slip — Falls behind in development or gives up central control. ${bestReadable ? `${bestReadable} was much more natural.` : ""}`;
+    }
+    return `❌ Category: Positional Slip — Weakens key squares and lets the opponent take over. ${bestReadable ? `${bestReadable} kept tighter control.` : ""}`;
+  }
+
+  if (typeof mateInAfter === "number" && mateInAfter < 0) {
+    return `💥 Category: Checkmate Danger — Allows a forced checkmate! ${bestReadable ? `${bestReadable} was needed to defend your King.` : ""}`;
+  }
+  if (materialLost >= 3) {
+    return `💥 Category: Hung Piece — Leaves a valuable piece undefended or walks into a tactic. ${bestReadable ? `${bestReadable} kept everything protected.` : ""}`;
+  }
+
+  return `💥 Category: Major Tactical Mistake — Gives the opponent a decisive advantage. ${bestReadable ? `${bestReadable} was the saving move.` : ""}`;
 }

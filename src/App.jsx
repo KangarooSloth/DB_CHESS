@@ -130,7 +130,6 @@ export default function App() {
     return () => worker.terminate();
   }, []);
 
-  // Auto-restore Supabase session & pre-load linked games + synced Elos
   useEffect(() => {
     if (profile?.chessUsername) {
       fetchGamesForUser(profile.chessUsername);
@@ -160,7 +159,6 @@ export default function App() {
     });
   }, []);
 
-  // Sync drill streak, Bot Elo & Opening Elo straight to Supabase whenever changed
   useEffect(() => {
     if (!profile?.id || !supabase) return;
     const updated = {
@@ -472,12 +470,19 @@ export default function App() {
       const currentWhite = isWhite ? -after.scoreCp : after.scoreCp;
       const sanPrefix = movesData.slice(0, i).map((m) => m.san);
       const inBook = isBookPosition(sanPrefix);
-      const phase = inBook ? "Opening" : getGamePhase(fens[i]);
+      const isOpeningMove = inBook || i <= 12;
+      const phase = isOpeningMove ? "Opening" : getGamePhase(fens[i]);
+
+      const chessBefore = new Chess(fens[i - 1]);
+      const legalMovesCount = chessBefore.moves().length;
+      const moveObjBefore = chessBefore.move(movesData[i - 1].san);
+      const isCheckmateMove = chessBefore.isCheckmate();
+      const givesCheck = chessBefore.inCheck();
 
       const playedUci = playedUcis[i - 1];
       const matchedCandidate = before.candidates.find((c) => c.uci === playedUci);
       const isTopChoice =
-        matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 40;
+        matchedCandidate && Math.abs(before.scoreCp - matchedCandidate.cp) <= 45;
 
       const secondBest = before.candidates[1];
       const isOnlyGoodMove =
@@ -485,20 +490,53 @@ export default function App() {
         secondBest &&
         before.scoreCp - secondBest.cp >= 140;
 
-      const winBefore = cpToWinPercent(isWhite ? prevWhite : -prevWhite);
-      const winAfter = cpToWinPercent(isWhite ? currentWhite : -currentWhite);
+      const moverScoreBefore = isWhite ? prevWhite : -prevWhite;
+      const moverScoreAfter = isWhite ? currentWhite : -currentWhite;
+      const winBefore = cpToWinPercent(moverScoreBefore);
+      const winAfter = cpToWinPercent(moverScoreAfter);
       const winLoss = Math.max(0, winBefore - winAfter);
 
+      const isSacrifice =
+        moveObjBefore &&
+        ["n", "b", "r", "q"].includes(moveObjBefore.piece) &&
+        !moveObjBefore.captured &&
+        i > 10 &&
+        moverScoreAfter >= 120;
+
+      const isMissedWin =
+        winLoss >= 14 &&
+        (moverScoreBefore >= 280 || (typeof before.mateIn === "number" && before.mateIn > 0)) &&
+        winAfter >= 45;
+
+      const isSharpInteresting =
+        winLoss >= 5 &&
+        winLoss < 12 &&
+        (givesCheck ||
+          Boolean(moveObjBefore?.captured) ||
+          ["f", "g", "h", "b"].includes(moveObjBefore?.to?.[0]));
+
       let rating = "Best";
-      if (inBook) {
+      if (isCheckmateMove) {
+        rating = "Checkmate";
+      } else if (legalMovesCount === 1) {
+        rating = "Forced";
+      } else if (inBook) {
         rating = "Book";
+      } else if (isOnlyGoodMove && isSacrifice) {
+        rating = "Brilliant";
       } else if (isOnlyGoodMove) {
         rating = "Great";
       } else if (isTopChoice || winLoss < 5) {
         rating = "Best";
-      } else if (winLoss >= 20) {
+      } else if (isOpeningMove && winLoss < 15) {
+        rating = "Good";
+      } else if (isMissedWin) {
+        rating = "Miss";
+      } else if (isSharpInteresting) {
+        rating = "Interesting";
+      } else if (winLoss >= 22) {
         rating = "Blunder";
-      } else if (winLoss >= 10) {
+      } else if (winLoss >= 12) {
         rating = "Mistake";
       } else {
         rating = "Inaccuracy";
@@ -518,11 +556,21 @@ export default function App() {
         mateInAfter,
       });
 
+      const hideBestArrow = [
+        "Checkmate",
+        "Forced",
+        "Book",
+        "Brilliant",
+        "Great",
+        "Best",
+        "Good",
+      ].includes(rating);
+
       updatedMoves[i - 1] = {
         ...updatedMoves[i - 1],
         eval: (currentWhite / 100).toFixed(2),
         rawEval: currentWhite,
-        best: rating === "Book" || rating === "Best" || rating === "Great" ? "" : before.bestMove,
+        best: hideBestArrow ? "" : before.bestMove,
         rating,
         phase,
         explanation,
