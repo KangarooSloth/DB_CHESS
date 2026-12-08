@@ -56,8 +56,16 @@ function isRealTacticalSacrifice(fenBefore, playedSan, plyIndex, bestEp, playedE
   }
 }
 
-export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase }) {
-  if (inBook || isExactBest || epLoss <= 0.4) return 100;
+export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase, bestEp }) {
+  if (inBook || isExactBest) return 100;
+
+  // In already-lost positions (bestEp < 25%), non-best moves cannot score 100%
+  if (bestEp < 25) {
+    const lostCap = Math.max(35, 68 - epLoss * 2.5);
+    return lostCap;
+  }
+
+  if (epLoss <= 0.4) return 100;
 
   const decayRate =
     phase === "Opening" ? 0.044 : phase === "Endgame" ? 0.052 : 0.048;
@@ -65,6 +73,7 @@ export function computeMoveCapsAccuracy({ epLoss, inBook, isExactBest, phase }) 
   const raw = 103.1668 * Math.exp(-decayRate * epLoss) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }
+
 
 // Strictly Chess.com's exact 10 move classifications:
 // Brilliant, Great, Book, Best, Excellent, Good, Inaccuracy, Mistake, Miss, Blunder
@@ -117,6 +126,7 @@ export function classifyMoveGrade({
   const goodMax = ctx.isEarlyOpening ? 10.5 : 8.8;
   const inaccuracyMax = 14.5;
   const mistakeMax = 33.0;
+  const isLostPosition = bestEp < 25;
 
   let rating = "Best";
   if (ctx.inBook) {
@@ -125,9 +135,9 @@ export function classifyMoveGrade({
     rating = "Brilliant";
   } else if (isOnlyGoodMove) {
     rating = "Great";
-  } else if (isExactBest || legalMovesCount === 1 || epLoss <= bestMax) {
+  } else if (isExactBest || legalMovesCount === 1 || (!isLostPosition && epLoss <= bestMax)) {
     rating = "Best";
-  } else if (epLoss <= excellentMax) {
+  } else if (!isLostPosition && epLoss <= excellentMax) {
     rating = "Excellent";
   } else if (epLoss <= goodMax) {
     rating = "Good";
@@ -146,6 +156,7 @@ export function classifyMoveGrade({
     inBook: ctx.inBook,
     isExactBest: isExactBest || legalMovesCount === 1,
     phase: ctx.phase,
+    bestEp,
   });
 
   return {

@@ -204,7 +204,7 @@ export default function App() {
     }
   }, [currentPly, movesData, exploreFen]);
 
-  const evaluateFen = (fen, depth = 13) =>
+   const evaluateFen = (fen, depth = 10) =>
     new Promise((resolve) => {
       let bestMove = "";
       let scoreCp = 0;
@@ -217,6 +217,7 @@ export default function App() {
         done = true;
         resolve({ scoreCp, bestMove, mateIn });
       };
+
 
       const timer = setTimeout(finish, 3200);
 
