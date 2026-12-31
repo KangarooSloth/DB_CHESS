@@ -3,19 +3,9 @@ import {
   calculatePlayerCapsAccuracy,
   calculateGameRating,
 } from "../reviewAnalytics";
-
-const BADGE_CONFIG = {
-  Brilliant: { icon: "!!", bg: "#22d3ee", color: "#083344", textColor: "#22d3ee" },
-  Great: { icon: "!", bg: "#60a5fa", color: "#0f172a", textColor: "#60a5fa" },
-  Book: { icon: "📖", bg: "#a16207", color: "#ffffff", textColor: "#d97706" },
-  Best: { icon: "★", bg: "#84cc16", color: "#0f172a", textColor: "#84cc16" },
-  Excellent: { icon: "👍", bg: "#84cc16", color: "#0f172a", textColor: "#84cc16" },
-  Good: { icon: "✓", bg: "#86efac", color: "#052e16", textColor: "#86efac" },
-  Inaccuracy: { icon: "?!", bg: "#facc15", color: "#111827", textColor: "#facc15" },
-  Mistake: { icon: "?", bg: "#fb923c", color: "#111827", textColor: "#fb923c" },
-  Miss: { icon: "×", bg: "#f87171", color: "#111827", textColor: "#f87171" },
-  Blunder: { icon: "??", bg: "#ef4444", color: "#ffffff", textColor: "#ef4444" },
-};
+import { BADGE_CONFIG } from "../lib/ratings";
+import MoveList from "./MoveList";
+import RatingBadge from "./RatingBadge";
 
 const SUMMARY_ROWS = [
   { key: "Brilliant", label: "Brilliant" },
@@ -29,32 +19,6 @@ const SUMMARY_ROWS = [
   { key: "Miss", label: "Miss" },
   { key: "Blunder", label: "Blunder" },
 ];
-
-function CircleBadge({ rating, size = 18 }) {
-  const cfg = BADGE_CONFIG[rating];
-  if (!cfg) return null;
-  return (
-    <span
-      title={rating}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        width: size,
-        height: size,
-        borderRadius: "50%",
-        fontSize: size * 0.56,
-        fontWeight: 900,
-        backgroundColor: cfg.bg,
-        color: cfg.color,
-        flexShrink: 0,
-        lineHeight: 1,
-      }}
-    >
-      {cfg.icon}
-    </span>
-  );
-}
 
 function ChesscomAreaGraph({ movesData, currentPly, onSelectMove }) {
   const hasEvals = movesData.some((m) => typeof m.rawEval === "number");
@@ -80,6 +44,9 @@ function ChesscomAreaGraph({ movesData, currentPly, onSelectMove }) {
     <div style={{ background: "#262421", borderRadius: 8, overflow: "hidden", border: "1px solid var(--border)" }}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Evaluation graph. Use the move list to pick a move."
+        preserveAspectRatio="none"
         style={{ width: "100%", height: 54, display: "block", cursor: "pointer" }}
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
@@ -116,6 +83,7 @@ export default function MoveTable({
   setUsername,
   fetchGames,
   games,
+  selectedGameId,
   onSelectGame,
   analyzeGame,
   canAnalyze,
@@ -128,15 +96,6 @@ export default function MoveTable({
   detectedOpening,
 }) {
   const [showSummary, setShowSummary] = useState(true);
-
-  const pairs = [];
-  for (let i = 0; i < movesData.length; i += 2) {
-    pairs.push({
-      num: Math.floor(i / 2) + 1,
-      white: movesData[i],
-      black: movesData[i + 1] || null,
-    });
-  }
 
   const currentMove = movesData[currentPly - 1];
   const whiteAcc = calculatePlayerCapsAccuracy(movesData, "w");
@@ -160,41 +119,47 @@ export default function MoveTable({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: "0.5rem", overflowY: "auto", paddingRight: 4 }}>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: "0.5rem", overflowY: "auto", paddingRight: 4 }} data-move-scroll>
       <div style={{ display: "flex", gap: "0.4rem" }}>
         <input
           value={username}
           onChange={(e) => setUsername(e.target.value)}
+          aria-label="Chess.com username"
+          autoComplete="off"
           placeholder="Chess.com username..."
           style={{ flex: 1, minWidth: 0, padding: "0.4rem 0.65rem" }}
           onKeyDown={(e) => e.key === "Enter" && fetchGames()}
         />
-        <button onClick={fetchGames} disabled={!username.trim() || isAnalyzing}>
+        <button type="button" onClick={fetchGames} disabled={!username.trim() || isAnalyzing}>
           Load
         </button>
       </div>
 
-      {games.length > 0 && (
+      {(games.length > 0 || canAnalyze) && (
         <div style={{ display: "flex", gap: "0.4rem" }}>
-          <select
-            onChange={(e) => onSelectGame(e.target.value)}
-            defaultValue=""
-            style={{ flex: 1, minWidth: 0, maxWidth: "none" }}
-          >
-            <option value="">Choose a recent game...</option>
-            {games.map((g, idx) => (
-              <option key={g.url || idx} value={idx}>
-                {g.white.username} vs {g.black.username} ({g.time_class})
-              </option>
-            ))}
-          </select>
+          {games.length > 0 && (
+            <select
+              aria-label="Recent games"
+              value={selectedGameId}
+              onChange={(e) => onSelectGame(e.target.value)}
+              style={{ flex: 1, minWidth: 0, maxWidth: "none" }}
+            >
+              <option value="">Choose a recent game...</option>
+              {games.map((g) => (
+                <option key={g.url} value={g.url}>
+                  {g.white.username} vs {g.black.username} ({g.time_class})
+                </option>
+              ))}
+            </select>
+          )}
           <button
+            type="button"
             className="btn-green"
             onClick={analyzeGame}
             disabled={!canAnalyze || isAnalyzing}
-            style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+            style={{ whiteSpace: "nowrap", flex: games.length > 0 ? "none" : 1 }}
           >
-            {isAnalyzing ? "Analyzing..." : "Analyze"}
+            {isAnalyzing ? "Analyzing..." : games.length > 0 ? "Analyze" : "Analyze This Game"}
           </button>
         </div>
       )}
@@ -249,7 +214,7 @@ export default function MoveTable({
                     <span style={{ color: "#d1d5db", fontWeight: 600 }}>{row.label}</span>
                     <span style={{ textAlign: "center", fontWeight: 800, color: txtCol }}>{wCount}</span>
                     <div style={{ display: "flex", justifyContent: "center" }}>
-                      <CircleBadge rating={row.key} size={17} />
+                      <RatingBadge rating={row.key} size={17} />
                     </div>
                     <span style={{ textAlign: "center", fontWeight: 800, color: txtCol }}>{bCount}</span>
                   </div>
@@ -296,6 +261,7 @@ export default function MoveTable({
 
           <button
             type="button"
+            aria-expanded={showSummary}
             onClick={() => setShowSummary((s) => !s)}
             style={{
               width: "100%",
@@ -343,7 +309,7 @@ export default function MoveTable({
           <span className="coach-callout-tag" style={{ margin: 0 }}>
             {currentMove
               ? `${currentMove.color === "w" ? "WHITE" : "BLACK"} ${
-                  currentMove.eval !== null ? currentMove.eval : ""
+                  currentMove.eval ?? ""
                 } • ${(currentMove.phase || "OPENING").toUpperCase()}`
               : playersInfo
               ? `${playersInfo.white} vs ${playersInfo.black}`
@@ -372,73 +338,12 @@ export default function MoveTable({
           </div>
         )}
 
-        <div className="coach-callout-msg" style={{ fontSize: "0.82rem" }}>
-          {currentMove?.explanation ? currentMove.explanation : status}
+        <div className="coach-callout-msg" aria-live={isAnalyzing ? "off" : "polite"} style={{ fontSize: "0.82rem" }}>
+          {currentMove?.explanation && !isAnalyzing ? currentMove.explanation : status}
         </div>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.22rem" }}>
-        {pairs.map((p) => {
-          const isWhiteActive = currentPly === p.white.ply;
-          const isBlackActive = p.black && currentPly === p.black.ply;
-          return (
-            <div
-              key={p.num}
-              style={{
-                display: "grid",
-                gridTemplateColumns: "32px 1fr 1fr",
-                alignItems: "center",
-                background: "var(--bg-elevated)",
-                borderRadius: 7,
-                padding: "0.3rem 0.45rem",
-                fontSize: "0.82rem",
-              }}
-            >
-              <span style={{ color: "var(--text-dim)", fontSize: "0.74rem" }}>{p.num}.</span>
-
-              <div
-                onClick={() => onSelectMove(p.white.ply)}
-                style={{
-                  cursor: "pointer",
-                  padding: "0.22rem 0.4rem",
-                  borderRadius: 6,
-                  fontWeight: 700,
-                  background: isWhiteActive ? "rgba(59, 130, 246, 0.25)" : "transparent",
-                  color: isWhiteActive ? "#60a5fa" : "#fff",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                <span>{p.white.san}</span>
-                <CircleBadge rating={p.white.rating} size={17} />
-              </div>
-
-              {p.black ? (
-                <div
-                  onClick={() => onSelectMove(p.black.ply)}
-                  style={{
-                    cursor: "pointer",
-                    padding: "0.22rem 0.4rem",
-                    borderRadius: 6,
-                    fontWeight: 700,
-                    background: isBlackActive ? "rgba(59, 130, 246, 0.25)" : "transparent",
-                    color: isBlackActive ? "#60a5fa" : "#fff",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  <span>{p.black.san}</span>
-                  <CircleBadge rating={p.black.rating} size={17} />
-                </div>
-              ) : (
-                <div />
-              )}
-            </div>
-          );
-        })}
-      </div>
+      <MoveList moves={movesData} currentPly={currentPly} onSelectMove={onSelectMove} />
     </div>
   );
 }

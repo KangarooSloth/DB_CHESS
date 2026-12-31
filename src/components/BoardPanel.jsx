@@ -1,374 +1,241 @@
-import { useState, useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Chessboard } from "react-chessboard";
+import { BOARD_THEMES } from "../lib/boardThemes";
+import { getLegalTargets } from "../lib/chessUtils";
+import { getCustomPieces } from "./customPieces";
+import PromotionPicker from "./PromotionPicker";
 
-export const BOARD_THEMES = {
-  green: {
-    name: "Tournament Green",
-    light: "#eeeed2",
-    dark: "#769656",
-    // High-contrast electric cyan & amber so nothing blends into green!
-    fromColor: "#f59e0b",
-    toColor: "#0ea5e9",
-    arrowColor: "#0284c7",
-  },
-  wood: {
-    name: "Classic Wood",
-    light: "#f0d9b5",
-    dark: "#b58863",
-    fromColor: "#eab308",
-    toColor: "#16a34a",
-    arrowColor: "#15803d",
-  },
-  blue: {
-    name: "Ocean Blue",
-    light: "#dee3e6",
-    dark: "#8ca2ad",
-    fromColor: "#f59e0b",
-    toColor: "#10b981",
-    arrowColor: "#059669",
-  },
-  dark: {
-    name: "Midnight Slate",
-    light: "#9ea3ab",
-    dark: "#4b515c",
-    fromColor: "#fbbf24",
-    toColor: "#38bdf8",
-    arrowColor: "#38bdf8",
-  },
-};
+const TYPING_TAGS = ["INPUT", "SELECT", "TEXTAREA"];
 
+function formatScore(evalWhite) {
+  if (Math.abs(evalWhite) >= 9000) return evalWhite > 0 ? "M" : "-M";
+  return (evalWhite / 100).toFixed(1);
+}
 
-export const PIECE_STYLES = {
-  default: { name: "Classic Default", custom: false },
-  emerald: {
-    name: "Emerald & Ivory",
-    custom: true,
-    wFill: "#fffdf5",
-    wStroke: "#2b2b2b",
-    bFill: "#1e5631",
-    bStroke: "#d8f3dc",
-  },
-  cyber: {
-    name: "Cyber Neon (Cyan vs Crimson)",
-    custom: true,
-    wFill: "#00f5d4",
-    wStroke: "#0b132b",
-    bFill: "#ff2a6d",
-    bStroke: "#1a000d",
-  },
-  royal: {
-    name: "Royal Gold vs Obsidian",
-    custom: true,
-    wFill: "#ffd166",
-    wStroke: "#3d2c00",
-    bFill: "#22223b",
-    bStroke: "#c9ada7",
-  },
-};
-
-const PIECE_CODES = ["wP", "wN", "wB", "wR", "wQ", "wK", "bP", "bN", "bB", "bR", "bQ", "bK"];
-
-function renderCustomSvgPiece(code, style) {
-  const isWhite = code[0] === "w";
-  const type = code[1];
-  const fill = isWhite ? style.wFill : style.bFill;
-  const stroke = isWhite ? style.wStroke : style.bStroke;
-
-  const shapes = {
-    P: (
-      <>
-        <circle cx="22.5" cy="14" r="6.5" />
-        <path d="M13 36h19l-3-14H16l-3 14z" />
-        <rect x="10" y="36" width="25" height="4" rx="2" />
-      </>
-    ),
-    R: (
-      <>
-        <path d="M11 11h4v4h5v-4h5v4h5v-4h4v7H11v-7z" />
-        <path d="M14 18h17l-2 17H16l-2-17z" />
-        <rect x="10" y="35" width="25" height="5" rx="2" />
-      </>
-    ),
-    N: (
-      <>
-        <path d="M14 35c0-8 4-13 6-16l-5-2 3-7 7 2 5 6c2 4 2 11 1 17H14z" />
-        <circle cx="20" cy="14" r="1.5" fill={stroke} />
-        <rect x="10" y="35" width="25" height="5" rx="2" />
-      </>
-    ),
-    B: (
-      <>
-        <circle cx="22.5" cy="9.5" r="2.8" />
-        <path d="M22.5 12.5c-5 4-7 9-5 15h10c2-6 0-11-5-15z" />
-        <path d="M14 28h17l-1.5 7h-14L14 28z" />
-        <rect x="10" y="35" width="25" height="5" rx="2" />
-      </>
-    ),
-    Q: (
-      <>
-        <circle cx="11" cy="13" r="2.2" />
-        <circle cx="17" cy="10" r="2.2" />
-        <circle cx="22.5" cy="9" r="2.2" />
-        <circle cx="28" cy="10" r="2.2" />
-        <circle cx="34" cy="13" r="2.2" />
-        <path d="M11 15l4 19h15l4-19-6 7-5.5-10-5.5 10-6-7z" />
-        <rect x="10" y="34" width="25" height="6" rx="2" />
-      </>
-    ),
-    K: (
-      <>
-        <path d="M22.5 6v7M19 9.5h7" strokeWidth="3" />
-        <path d="M14 17c4-3 13-3 17 0l-2 17H16l-2-17z" />
-        <rect x="10" y="34" width="25" height="6" rx="2" />
-      </>
-    ),
-  };
-
+function EvalStrip({ evalWhite }) {
+  const clamped = Math.max(-1000, Math.min(1000, evalWhite));
+  const score = formatScore(evalWhite);
+  const whiteAhead = evalWhite >= 0;
   return (
-    <svg
-      viewBox="0 0 45 45"
-      style={{ width: "100%", height: "100%", display: "block", pointerEvents: "none" }}
-    >
-      <g fill={fill} stroke={stroke} strokeWidth="2.2" strokeLinejoin="round">
-        {shapes[type]}
-      </g>
-    </svg>
+    <div className="eval-strip" role="img" aria-label={`Evaluation ${score}`} title="Evaluation Bar">
+      <span
+        className="eval-strip-num"
+        style={{
+          top: whiteAhead ? "auto" : 4,
+          bottom: whiteAhead ? 4 : "auto",
+          color: whiteAhead ? "#121214" : "#f4f4f6",
+        }}
+      >
+        {score}
+      </span>
+      <div className="eval-strip-fill" style={{ height: `${50 + (clamped / 1000) * 50}%` }} />
+    </div>
   );
 }
+
+function GameOverCard({ result, onReview, onPlayAgain, onClose }) {
+  return (
+    <div className="board-overlay" role="dialog" aria-label={result.title}>
+      <div className="gameover-card">
+        <div style={{ fontSize: "2.4rem", marginBottom: "0.35rem" }} aria-hidden="true">
+          {result.isWin ? "🏆" : result.isDraw ? "🤝" : "♚"}
+        </div>
+        <h3 style={{ margin: "0 0 0.35rem", fontSize: "1.3rem" }}>{result.title}</h3>
+        <p style={{ margin: "0 0 1.25rem", fontSize: "0.88rem", color: "var(--text-dim)" }}>
+          {result.subtitle}
+        </p>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+          {onReview && (
+            <button type="button" className="btn-green" onClick={onReview}>
+              Review &amp; Analyze Game
+            </button>
+          )}
+          <button type="button" onClick={onPlayAgain}>Play Again</button>
+          <button type="button" onClick={onClose}>View Board</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function BoardPanel({
   fen,
-  onDrop,
+  canMove,
+  onMove,
   arrows,
-  highlightSquares = {},
+  highlightSquares,
   currentPly,
   totalPlies,
-  setCurrentPly,
-  isExploring,
-  onExitExplore,
-  liveHint,
+  onNavigate,
   isPlaying,
   setIsPlaying,
-  evalWhite = 20,
-  detectedOpening,
-  forcedOrientation,
+  exploreHint,
+  onExitExplore,
+  evalWhite,
+  orientation,
   customColors,
   themeKey,
   pieceKey,
   gameResult,
   onReviewMatch,
   onPlayAgain,
+  onDismissResult,
 }) {
   const [boardOrientation, setBoardOrientation] = useState("white");
+  const [selected, setSelected] = useState(null); // { fen, square }
+  const [promotion, setPromotion] = useState(null); // { fen, from, to, color }
+
+  const isExploring = exploreHint !== null;
+  const lastPly = totalPlies - 1;
 
   useEffect(() => {
-    if (forcedOrientation) {
-      setBoardOrientation(forcedOrientation);
-    }
-  }, [forcedOrientation]);
+    if (orientation) setBoardOrientation(orientation);
+  }, [orientation]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.target.tagName === "INPUT" || isExploring) return;
-      if (e.key === "ArrowLeft") {
-        setIsPlaying(false);
-        setCurrentPly((p) => Math.max(0, p - 1));
-      } else if (e.key === "ArrowRight") {
-        setIsPlaying(false);
-        setCurrentPly((p) => Math.min(totalPlies - 1, p + 1));
-      }
+      if (isExploring || TYPING_TAGS.includes(e.target.tagName)) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      const next = currentPly + (e.key === "ArrowLeft" ? -1 : 1);
+      setIsPlaying(false);
+      if (next >= 0 && next <= lastPly) onNavigate(next);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [totalPlies, isExploring, setCurrentPly, setIsPlaying]);
+  }, [currentPly, lastPly, isExploring, onNavigate, setIsPlaying]);
 
-  const customPieces = useMemo(() => {
-    const style = PIECE_STYLES[pieceKey];
-    if (!style || !style.custom) return undefined;
+  const customPieces = useMemo(() => getCustomPieces(pieceKey), [pieceKey]);
+  const theme = BOARD_THEMES[themeKey] || BOARD_THEMES.green;
 
-    const map = {};
-    for (const code of PIECE_CODES) {
-      map[code] = () => renderCustomSvgPiece(code, style);
+  // A selection or promotion only counts for the position it was made in.
+  const selectedSquare = canMove && selected?.fen === fen ? selected.square : null;
+  const pendingPromotion = promotion?.fen === fen ? promotion : null;
+  const targets = selectedSquare ? getLegalTargets(fen, selectedSquare) : [];
+
+  const requestMove = (from, to) => {
+    setSelected(null);
+    const legal = getLegalTargets(fen, from).filter((m) => m.to === to);
+    if (!legal.length) return false;
+    if (legal[0].promotion) {
+      setPromotion({ fen, from, to, color: legal[0].color });
+      return false;
     }
-    return map;
-  }, [pieceKey]);
+    return onMove({ from, to });
+  };
 
-  const activeTheme = BOARD_THEMES[themeKey] || BOARD_THEMES.green;
+  const handleSquareClick = ({ square }) => {
+    if (!canMove) {
+      // Lets the app explain why, e.g. "press Start Game first".
+      onMove(null);
+      return;
+    }
+    if (selectedSquare === square) {
+      setSelected(null);
+    } else if (targets.some((m) => m.to === square)) {
+      requestMove(selectedSquare, square);
+    } else {
+      setSelected(getLegalTargets(fen, square).length ? { fen, square } : null);
+    }
+  };
 
-  const formattedArrows = (arrows || []).map(([startSquare, endSquare, color]) => ({
-    startSquare,
-    endSquare,
-    color: color || customColors.arrowColor,
-  }));
+  const squareStyles = { ...highlightSquares };
+  if (selectedSquare) {
+    squareStyles[selectedSquare] = {
+      ...squareStyles[selectedSquare],
+      backgroundColor: "rgba(250, 204, 21, 0.55)",
+    };
+    for (const move of targets) {
+      squareStyles[move.to] = {
+        ...squareStyles[move.to],
+        backgroundImage: move.captured
+          ? "radial-gradient(circle, transparent 56%, rgba(15, 15, 18, 0.42) 58%)"
+          : "radial-gradient(circle, rgba(15, 15, 18, 0.42) 19%, transparent 21%)",
+      };
+    }
+  }
 
-  const clamped = Math.max(-1000, Math.min(1000, evalWhite));
-  const whitePercent = 50 + (clamped / 1000) * 50;
-  const formattedScore =
-    Math.abs(evalWhite) >= 9000
-      ? evalWhite > 0
-        ? "M"
-        : "-M"
-      : (evalWhite / 100).toFixed(1);
+  const goTo = (ply) => {
+    setIsPlaying(false);
+    onNavigate(Math.max(0, Math.min(lastPly, ply)));
+  };
+
   return (
     <div className="board-column">
       {isExploring && (
-        <div
-          style={{
-            background: "rgba(59, 130, 246, 0.12)",
-            border: "1px solid rgba(59, 130, 246, 0.3)",
-            borderRadius: 10,
-            padding: "0.65rem 0.9rem",
-            marginLeft: 38,
-          }}
-        >
-          <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#60a5fa" }}>
-            {detectedOpening.name}
-          </div>
-          <div style={{ fontSize: "0.8rem", color: "#d1d5db", marginTop: 2 }}>
-            {detectedOpening.tip}
-          </div>
-        </div>
-      )}
-
-      {isExploring && (
-        <div
-          style={{
-            background: "rgba(245, 158, 11, 0.14)",
-            border: "1px solid rgba(245, 158, 11, 0.35)",
-            color: "#fbbf24",
-            borderRadius: 10,
-            padding: "0.55rem 0.85rem",
-            marginLeft: 38,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            fontSize: "0.84rem",
-          }}
-        >
-          <span>
-            <strong>What-If:</strong> {liveHint}
+        <div className="explore-banner">
+          <span aria-live="polite">
+            <strong>What-If:</strong> {exploreHint}
           </span>
-          <button
-            onClick={onExitExplore}
-            style={{
-              background: "#d97706",
-              color: "#fff",
-              border: "none",
-              padding: "0.3rem 0.65rem",
-              fontSize: "0.78rem",
-            }}
-          >
-            Back to Game
-          </button>
+          <button type="button" onClick={onExitExplore}>Back to Game</button>
         </div>
       )}
 
       <div className="board-and-bar">
-        <div className="eval-strip" title="Evaluation Bar">
-          <span
-            className="eval-strip-num"
-            style={{
-              top: evalWhite >= 0 ? "auto" : 4,
-              bottom: evalWhite >= 0 ? 4 : "auto",
-              color: evalWhite >= 0 ? "#121214" : "#f4f4f6",
-            }}
-          >
-            {formattedScore}
-          </span>
-          <div className="eval-strip-fill" style={{ height: `${whitePercent}%` }} />
-        </div>
-
+        <EvalStrip evalWhite={evalWhite} />
         <div className="board-box">
           <Chessboard
             options={{
               position: fen,
               boardOrientation,
-              arrows: formattedArrows,
-              squareStyles: highlightSquares,
+              arrows: arrows.map(([startSquare, endSquare]) => ({
+                startSquare,
+                endSquare,
+                color: customColors.arrowColor,
+              })),
+              squareStyles,
               pieces: customPieces,
               animationDurationInMs: 220,
-              allowDragging: true,
-              darkSquareStyle: { backgroundColor: activeTheme.dark },
-              lightSquareStyle: { backgroundColor: activeTheme.light },
-              onPieceDrop: ({ sourceSquare, targetSquare }) => {
-                if (!targetSquare) return false;
-                return onDrop(sourceSquare, targetSquare);
-              },
+              allowDragging: canMove,
+              darkSquareStyle: { backgroundColor: theme.dark },
+              lightSquareStyle: { backgroundColor: theme.light },
+              onSquareClick: handleSquareClick,
+              onPieceDrop: ({ sourceSquare, targetSquare }) =>
+                targetSquare ? requestMove(sourceSquare, targetSquare) : false,
             }}
           />
 
+          {pendingPromotion && (
+            <PromotionPicker
+              color={pendingPromotion.color}
+              onCancel={() => setPromotion(null)}
+              onChoose={(piece) => {
+                setPromotion(null);
+                onMove({ from: pendingPromotion.from, to: pendingPromotion.to, promotion: piece });
+              }}
+            />
+          )}
           {gameResult && (
-            <div className="gameover-overlay">
-              <div className="gameover-card">
-                <div style={{ fontSize: "2.4rem", marginBottom: "0.35rem" }}>
-                  {gameResult.isWin ? "🏆" : gameResult.isDraw ? "🤝" : "♚"}
-                </div>
-                <h3 style={{ margin: "0 0 0.35rem", fontSize: "1.3rem" }}>
-                  {gameResult.title}
-                </h3>
-                <p style={{ margin: "0 0 1.25rem", fontSize: "0.88rem", color: "var(--text-dim)" }}>
-                  {gameResult.subtitle}
-                </p>
-
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-                  <button
-                    className="btn-green"
-                    onClick={onReviewMatch}
-                    style={{ width: "100%", padding: "0.65rem" }}
-                  >
-                    Review &amp; Analyze Game
-                  </button>
-                  <button
-                    onClick={onPlayAgain}
-                    style={{ width: "100%", padding: "0.6rem" }}
-                  >
-                    Play Again
-                  </button>
-                </div>
-              </div>
-            </div>
+            <GameOverCard
+              result={gameResult}
+              onReview={totalPlies > 1 ? onReviewMatch : null}
+              onPlayAgain={onPlayAgain}
+              onClose={onDismissResult}
+            />
           )}
         </div>
       </div>
 
       <div className="transport-bar">
-        <button
-          disabled={isExploring}
-          onClick={() => {
-            setIsPlaying(false);
-            setCurrentPly(0);
-          }}
-        >
+        <button type="button" aria-label="Go to start" disabled={isExploring} onClick={() => goTo(0)}>
           |&lt;
         </button>
-        <button
-          disabled={isExploring}
-          onClick={() => {
-            setIsPlaying(false);
-            setCurrentPly((p) => Math.max(0, p - 1));
-          }}
-        >
+        <button type="button" disabled={isExploring} onClick={() => goTo(currentPly - 1)}>
           &lt; Back
         </button>
         <button
+          type="button"
           className={isPlaying ? "btn-green" : ""}
           disabled={isExploring || totalPlies <= 1}
           onClick={() => setIsPlaying((playing) => !playing)}
         >
           {isPlaying ? "Pause" : "Play"}
         </button>
-        <button
-          disabled={isExploring}
-          onClick={() => {
-            setIsPlaying(false);
-            setCurrentPly((p) => Math.min(totalPlies - 1, p + 1));
-          }}
-        >
+        <button type="button" disabled={isExploring} onClick={() => goTo(currentPly + 1)}>
           Next &gt;
         </button>
         <button
-          onClick={() =>
-            setBoardOrientation((o) => (o === "white" ? "black" : "white"))
-          }
+          type="button"
+          onClick={() => setBoardOrientation((o) => (o === "white" ? "black" : "white"))}
         >
           Flip
         </button>

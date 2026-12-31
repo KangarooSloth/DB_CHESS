@@ -1,4 +1,5 @@
 import { Chess } from "chess.js";
+import { fromUci, tryMove } from "./lib/chessUtils";
 import { formatSanReadable } from "./openings";
 
 const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -15,6 +16,41 @@ function countMaterial(fen, color) {
     }
   }
   return total;
+}
+
+function materialBalance(fen, color) {
+  return countMaterial(fen, color) - countMaterial(fen, color === "w" ? "b" : "w");
+}
+
+// Follows the engine's line for a few moves, and past any captures in progress,
+// so that a normal trade isn't mistaken for a lost piece.
+function balanceAfterLine(fen, line, color) {
+  const chess = new Chess(fen);
+  for (const [index, uci] of line.entries()) {
+    const preview = new Chess(chess.fen());
+    const move = tryMove(preview, fromUci(uci));
+    if (!move || (index >= 4 && !move.captured)) break;
+    tryMove(chess, fromUci(uci));
+  }
+  return materialBalance(chess.fen(), color);
+}
+
+// Points of material this move gives away compared with the engine's choice.
+// "fenPrevious" is the position before the opponent's last move, so a piece that
+// was just captured and can be recaptured doesn't count as already lost.
+export function materialGivenAway({ fenPrevious, fenBefore, fenAfter, bestLine, replyLine }) {
+  try {
+    const color = new Chess(fenBefore).turn();
+    const starting = Math.max(
+      materialBalance(fenBefore, color),
+      materialBalance(fenPrevious || fenBefore, color)
+    );
+    const played = balanceAfterLine(fenAfter, replyLine, color);
+    const best = balanceAfterLine(fenBefore, bestLine, color);
+    return Math.max(0, Math.min(starting, best) - played);
+  } catch {
+    return 0;
+  }
 }
 
 function uciToReadable(fenBefore, uci) {
@@ -34,10 +70,13 @@ function uciToReadable(fenBefore, uci) {
 }
 
 export function explainMoveReason({
+  fenPrevious,
   fenBefore,
   fenAfter,
   playedSan,
   bestUci,
+  bestLine = [],
+  replyLine = [],
   rating,
   phase,
   mateInBefore,
@@ -88,17 +127,8 @@ export function explainMoveReason({
     return `🎯 Missed Win — You didn't hang anything, but you missed a winning tactic! ${bestReadable ? `${bestReadable} would have won material or taken full control.` : ""}`;
   }
 
-  let materialLost = 0;
-  try {
-    const cBefore = new Chess(fenBefore);
-    const moverColor = cBefore.turn();
-    const oppColor = moverColor === "w" ? "b" : "w";
-    const diffBefore = countMaterial(fenBefore, moverColor) - countMaterial(fenBefore, oppColor);
-    const diffAfter = countMaterial(fenAfter, moverColor) - countMaterial(fenAfter, oppColor);
-    materialLost = Math.max(0, diffBefore - diffAfter);
-  } catch {
-    materialLost = 0;
-  }
+  const materialLost = materialGivenAway({ fenPrevious, fenBefore, fenAfter, bestLine, replyLine });
+  const reply = uciToReadable(fenAfter, replyLine[0]);
 
   if (rating === "Inaccuracy") {
     return `⚠️ Inaccuracy — Safe enough, though ${bestReadable || "a more active move"} would have put more pressure on the opponent.`;
@@ -106,7 +136,7 @@ export function explainMoveReason({
 
   if (rating === "Mistake") {
     if (materialLost >= 1) {
-      return `❌ Mistake (Dropped Material) — Allows the opponent to win a pawn or trade favorably. ${bestReadable ? `${bestReadable} kept your material safe.` : ""}`;
+      return `❌ Mistake (Dropped Material) — Loses about ${materialLost} point${materialLost === 1 ? "" : "s"} of material${reply ? ` after ${reply}` : ""}. ${bestReadable ? `${bestReadable} kept your material safe.` : ""}`;
     }
     if (phase === "Opening") {
       return `❌ Mistake (Opening Slip) — Falls behind in development or gives up central control. ${bestReadable ? `${bestReadable} was much more natural.` : ""}`;
@@ -118,7 +148,7 @@ export function explainMoveReason({
     return `💥 Blunder (Checkmate Danger) — Allows a forced checkmate! ${bestReadable ? `${bestReadable} was needed to defend your King.` : ""}`;
   }
   if (materialLost >= 3) {
-    return `💥 Blunder (Hung Piece) — Leaves a valuable piece undefended or walks into a tactic. ${bestReadable ? `${bestReadable} kept everything protected.` : ""}`;
+    return `💥 Blunder (Hung Piece) — Loses about ${materialLost} points of material${reply ? ` after ${reply}` : ""}. ${bestReadable ? `${bestReadable} kept everything protected.` : ""}`;
   }
 
   return `💥 Blunder — Gives the opponent a decisive advantage. ${bestReadable ? `${bestReadable} was the saving move.` : ""}`;

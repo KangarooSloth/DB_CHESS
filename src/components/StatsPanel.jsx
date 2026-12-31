@@ -1,7 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { supabase } from "../supabaseClient";
+import { cleanUsername, playerUrl } from "../lib/chesscomApi";
 import { scanUserOpeningWeaknesses } from "../openingScanner";
 
+// Accounts use a username, while Supabase needs an email address.
 function toSyntheticEmail(rawUsername) {
   const clean = rawUsername.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
   return `${clean}@kangaroochess.app`;
@@ -14,21 +16,32 @@ function clampEloToSlider(rawRating) {
   return Math.max(400, Math.min(2400, rounded));
 }
 
+async function fetchPlayer(username) {
+  const [profileRes, statsRes] = await Promise.all([
+    fetch(playerUrl(username)),
+    fetch(playerUrl(username, "/stats")),
+  ]);
+  if (profileRes.status === 404) throw new Error("Chess.com username not found.");
+  if (!profileRes.ok) throw new Error("Chess.com isn't responding. Try again in a moment.");
+  const profile = await profileRes.json();
+  const stats = statsRes.ok ? await statsRes.json() : {};
+  return {
+    avatar: profile.avatar || "",
+    rapid: stats.chess_rapid?.last?.rating,
+    blitz: stats.chess_blitz?.last?.rating,
+    bullet: stats.chess_bullet?.last?.rating,
+  };
+}
+
 export default function StatsPanel({
-  profile,
-  onSaveProfile,
-  onClearProfile,
+  account,
   username,
   setUsername,
-  onAutoFetchGames,
-  botElo = 800,
-  setBotElo,
-  drillElo = 1100,
-  setDrillElo,
-  drillStreak = 0,
   onJumpToDrill,
   onClose,
 }) {
+  const { profile, syncError, drillStreak, setBotElo, setDrillElo } = account;
+
   const [authMode, setAuthMode] = useState("signup");
   const [accountUsername, setAccountUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -39,159 +52,95 @@ export default function StatsPanel({
   const [isLinkingChess, setIsLinkingChess] = useState(false);
   const [scoutInput, setScoutInput] = useState(profile?.chessUsername || username || "");
 
-  const [ratings, setRatings] = useState(null);
+  // { username, ratings, report } for whichever player was scanned last
+  const [scouted, setScouted] = useState(null);
   const [avatarUrl, setAvatarUrl] = useState("");
   const [isLoadingStats, setIsLoadingStats] = useState(false);
   const [statsError, setStatsError] = useState("");
-  const [weaknessReport, setWeaknessReport] = useState(null);
+  const requestRef = useRef(0);
 
-  const loadChesscomStats = async (targetUser, autoSyncElo = false) => {
-    const clean = (targetUser || "").trim().toLowerCase();
-    if (!clean) return null;
+  const ratings = scouted?.ratings;
+  const weaknessReport = scouted?.report;
+  const linkedUser = cleanUsername(profile?.chessUsername);
+
+  const loadChesscomStats = async (targetUser) => {
+    const user = cleanUsername(targetUser);
+    if (!user) return;
+    const request = ++requestRef.current;
     setIsLoadingStats(true);
     setStatsError("");
 
+    // Ratings still show when there are no recent games to scan.
+    const [player, scan] = await Promise.allSettled([
+      fetchPlayer(user),
+      scanUserOpeningWeaknesses(user),
+    ]);
+    if (requestRef.current !== request) return;
+    setIsLoadingStats(false);
+
+    if (player.status === "rejected") {
+      setScouted(null);
+      setStatsError(player.reason.message);
+      return;
+    }
+    const { avatar, ...playerRatings } = player.value;
+    setScouted({
+      username: user,
+      ratings: playerRatings,
+      report: scan.status === "fulfilled" ? scan.value : null,
+    });
+    if (scan.status === "rejected") setStatsError(scan.reason.message);
+    if (user === linkedUser) setAvatarUrl(avatar);
+  };
+
+  // Matches the bot and drill difficulty to the player's real rating.
+  const matchEloToPlayer = async (chessUsername) => {
     try {
-      const base = ["https://", "api.", "chess.com", "/pub/player/"].join("");
-      const [profRes, statRes, scanData] = await Promise.all([
-        fetch(base + clean),
-        fetch(base + clean + "/stats"),
-        scanUserOpeningWeaknesses(clean),
-      ]);
-
-      if (!profRes.ok) throw new Error("Chess.com username not found.");
-      const profJson = await profRes.json();
-      const statJson = statRes.ok ? await statRes.json() : {};
-
-      const rapid = statJson.chess_rapid?.last?.rating;
-      const blitz = statJson.chess_blitz?.last?.rating;
-      const bullet = statJson.chess_bullet?.last?.rating;
-
-      setAvatarUrl(profJson.avatar || "");
-      setRatings({
-        rapid: rapid || "—",
-        blitz: blitz || "—",
-        bullet: bullet || "—",
-      });
-      setWeaknessReport(scanData);
-      setIsLoadingStats(false);
-
-      if (autoSyncElo) {
-        const matched = clampEloToSlider(rapid || blitz || bullet);
-        if (matched) {
-          setBotElo?.(matched);
-          setDrillElo?.(matched);
-          return matched;
-        }
+      const player = await fetchPlayer(chessUsername);
+      const elo = clampEloToSlider(player.rapid || player.blitz || player.bullet);
+      if (elo) {
+        setBotElo(elo);
+        setDrillElo(elo);
       }
-      return null;
-    } catch (err) {
-      setStatsError(err.message);
-      setIsLoadingStats(false);
-      return null;
+    } catch {
+      // The stats section below reports lookup problems.
     }
   };
 
   useEffect(() => {
-    if (profile?.chessUsername) {
-      setScoutInput(profile.chessUsername);
-      loadChesscomStats(profile.chessUsername, false);
-    }
+    if (!profile?.chessUsername) return;
+    setScoutInput(profile.chessUsername);
+    loadChesscomStats(profile.chessUsername);
   }, [profile?.chessUsername]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError("");
-    const cleanAcc = accountUsername.trim();
-    if (!cleanAcc || password.trim().length < 6) {
+    const name = accountUsername.trim();
+    const cleanPassword = password.trim();
+    if (!name || cleanPassword.length < 6) {
       setAuthError("Enter a username and a password (at least 6 characters).");
       return;
     }
-
+    // Otherwise "sam!" and "sam" would silently share one login.
+    if (authMode === "signup" && !/^[a-z0-9._-]+$/i.test(name)) {
+      setAuthError("Usernames can only use letters, numbers, dots, dashes and underscores.");
+      return;
+    }
     if (!supabase) {
       setAuthError("Supabase keys missing in .env — restart npm run dev.");
       return;
     }
 
     setIsAuthLoading(true);
-    const email = toSyntheticEmail(cleanAcc);
-
+    const credentials = { email: toSyntheticEmail(name), password: cleanPassword, accountUsername: name };
     try {
       if (authMode === "signup") {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password: password.trim(),
-        });
-        if (error) throw error;
-        if (!data?.user) throw new Error("Sign up failed. Try another username.");
-
-        const linkedHandle = chessLinkInput.trim();
-        let syncedBotElo = botElo;
-        let syncedDrillElo = drillElo;
-
-        if (linkedHandle) {
-          setUsername(linkedHandle);
-          onAutoFetchGames?.(linkedHandle);
-          const detectedElo = await loadChesscomStats(linkedHandle, true);
-          if (detectedElo) {
-            syncedBotElo = detectedElo;
-            syncedDrillElo = detectedElo;
-          }
-        }
-
-        const newProfileRow = {
-          id: data.user.id,
-          account_username: cleanAcc,
-          chess_username: linkedHandle,
-          saved_streak: drillStreak,
-          bot_elo: syncedBotElo,
-          drill_elo: syncedDrillElo,
-        };
-
-        const { error: profErr } = await supabase
-          .from("profiles")
-          .upsert(newProfileRow);
-        if (profErr) throw profErr;
-
-        onSaveProfile({
-          id: data.user.id,
-          accountUsername: cleanAcc,
-          chessUsername: linkedHandle,
-          savedStreak: drillStreak,
-          botElo: syncedBotElo,
-          drillElo: syncedDrillElo,
-        });
+        const chessUsername = chessLinkInput.trim();
+        await account.signUp({ ...credentials, chessUsername });
+        if (chessUsername) await matchEloToPlayer(chessUsername);
       } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password: password.trim(),
-        });
-        if (error) throw new Error("Invalid username or password.");
-
-        const { data: profRow } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", data.user.id)
-          .single();
-
-        const mapped = {
-          id: data.user.id,
-          accountUsername: profRow?.account_username || cleanAcc,
-          chessUsername: profRow?.chess_username || "",
-          savedStreak: profRow?.saved_streak || 0,
-          botElo: profRow?.bot_elo || 800,
-          drillElo: profRow?.drill_elo || 1100,
-        };
-
-        onSaveProfile(mapped);
-        setBotElo?.(mapped.botElo);
-        setDrillElo?.(mapped.drillElo);
-
-        if (mapped.chessUsername) {
-          setUsername(mapped.chessUsername);
-          onAutoFetchGames?.(mapped.chessUsername);
-          loadChesscomStats(mapped.chessUsername, false);
-        }
+        await account.logIn(credentials);
       }
       setPassword("");
     } catch (err) {
@@ -202,58 +151,33 @@ export default function StatsPanel({
 
   const handleUpdateChessLink = async (e) => {
     e.preventDefault();
-    if (!profile) return;
-    const cleanChess = chessLinkInput.trim();
-    let nextBotElo = botElo;
-    let nextDrillElo = drillElo;
-
-    setUsername(cleanChess);
+    const chessUsername = chessLinkInput.trim();
+    setAuthError("");
+    try {
+      await account.linkChessAccount(chessUsername);
+    } catch (err) {
+      setAuthError(err.message);
+      return;
+    }
     setIsLinkingChess(false);
-
-    if (cleanChess) {
-      onAutoFetchGames?.(cleanChess);
-      const detectedElo = await loadChesscomStats(cleanChess, true);
-      if (detectedElo) {
-        nextBotElo = detectedElo;
-        nextDrillElo = detectedElo;
-      }
+    setUsername(chessUsername);
+    setAvatarUrl("");
+    if (chessUsername) {
+      matchEloToPlayer(chessUsername);
     } else {
-      setRatings(null);
-      setWeaknessReport(null);
-      setAvatarUrl("");
+      setScouted(null);
     }
-
-    const updated = {
-      ...profile,
-      chessUsername: cleanChess,
-      botElo: nextBotElo,
-      drillElo: nextDrillElo,
-    };
-
-    if (supabase && profile.id) {
-      await supabase
-        .from("profiles")
-        .update({
-          chess_username: cleanChess,
-          bot_elo: nextBotElo,
-          drill_elo: nextDrillElo,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", profile.id);
-    }
-
-    onSaveProfile(updated);
   };
 
   const handleSignOut = async () => {
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
-    onClearProfile();
-    setRatings(null);
-    setWeaknessReport(null);
+    await account.logOut();
+    requestRef.current += 1;
+    setIsLoadingStats(false);
+    setUsername("");
+    setScouted(null);
     setAvatarUrl("");
   };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, gap: "0.65rem", overflowY: "auto", paddingRight: 4 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "0.5rem", borderBottom: "1px solid var(--border)" }}>
@@ -279,6 +203,7 @@ export default function StatsPanel({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.35rem" }}>
             <button
               type="button"
+              aria-pressed={authMode === "signup"}
               onClick={() => { setAuthMode("signup"); setAuthError(""); }}
               style={{
                 padding: "0.4rem",
@@ -291,6 +216,7 @@ export default function StatsPanel({
             </button>
             <button
               type="button"
+              aria-pressed={authMode === "login"}
               onClick={() => { setAuthMode("login"); setAuthError(""); }}
               style={{
                 padding: "0.4rem",
@@ -304,14 +230,18 @@ export default function StatsPanel({
           </div>
 
           <input
+            aria-label="Website username"
+            autoComplete="username"
             value={accountUsername}
             onChange={(e) => setAccountUsername(e.target.value)}
-            placeholder="Choose a website username..."
+            placeholder={authMode === "signup" ? "Choose a website username..." : "Website username..."}
             style={{ padding: "0.45rem 0.65rem", fontSize: "0.82rem" }}
             required
           />
           <input
             type="password"
+            aria-label="Password"
+            autoComplete={authMode === "signup" ? "new-password" : "current-password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Password (min 6 characters)..."
@@ -321,6 +251,7 @@ export default function StatsPanel({
 
           {authMode === "signup" && (
             <input
+              aria-label="Chess.com username (optional)"
               value={chessLinkInput}
               onChange={(e) => setChessLinkInput(e.target.value)}
               placeholder="Link Chess.com username (optional)..."
@@ -328,7 +259,7 @@ export default function StatsPanel({
             />
           )}
 
-          {authError && <div style={{ fontSize: "0.75rem", color: "#f87171" }}>{authError}</div>}
+          {authError && <div role="alert" style={{ fontSize: "0.75rem", color: "#f87171" }}>{authError}</div>}
 
           <button type="submit" disabled={isAuthLoading} className="btn-green" style={{ padding: "0.5rem", fontSize: "0.84rem" }}>
             {isAuthLoading
@@ -395,6 +326,7 @@ export default function StatsPanel({
           {isLinkingChess && (
             <form onSubmit={handleUpdateChessLink} style={{ display: "flex", gap: "0.4rem" }}>
               <input
+                aria-label="Chess.com username"
                 value={chessLinkInput}
                 onChange={(e) => setChessLinkInput(e.target.value)}
                 placeholder="Chess.com username (or blank to unlink)..."
@@ -405,6 +337,15 @@ export default function StatsPanel({
               </button>
             </form>
           )}
+          {(authError || syncError) && (
+            <div role="alert" style={{ fontSize: "0.75rem", color: "#f87171" }}>{authError || syncError}</div>
+          )}
+        </div>
+      )}
+
+      {scouted && scouted.username !== linkedUser && (
+        <div style={{ fontSize: "0.74rem", color: "var(--text-dim)" }}>
+          Showing Chess.com ratings for <strong>{scouted.username}</strong>
         </div>
       )}
 
@@ -413,7 +354,7 @@ export default function StatsPanel({
           { label: "⏱️ Rapid", val: ratings?.rapid || "—" },
           { label: "⚡ Blitz", val: ratings?.blitz || "—" },
           { label: "🚀 Bullet", val: ratings?.bullet || "—" },
-          { label: "🔥 Drills", val: Math.max(drillStreak, profile?.savedStreak || 0) },
+          { label: "🔥 Drills", val: drillStreak },
         ].map((stat) => (
           <div
             key={stat.label}
@@ -432,20 +373,21 @@ export default function StatsPanel({
       </div>
       <div style={{ background: "var(--bg-page)", border: "1px solid var(--border)", borderRadius: 10, padding: "0.6rem 0.75rem" }}>
         <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#fb923c", textTransform: "uppercase", marginBottom: 6 }}>
-          🎯 Opening Weakness Report (Last 50 Games)
+          🎯 Opening Weakness Report{weaknessReport ? ` (${weaknessReport.totalScanned} Games)` : ""}
         </div>
 
         <div style={{ display: "flex", gap: "0.4rem", marginBottom: 8 }}>
           <input
+            aria-label="Chess.com username to scan"
             value={scoutInput}
             onChange={(e) => setScoutInput(e.target.value)}
             placeholder="Scan any Chess.com username..."
             style={{ flex: 1, minWidth: 0, padding: "0.38rem 0.6rem", fontSize: "0.78rem" }}
-            onKeyDown={(e) => e.key === "Enter" && loadChesscomStats(scoutInput, false)}
+            onKeyDown={(e) => e.key === "Enter" && loadChesscomStats(scoutInput)}
           />
           <button
             type="button"
-            onClick={() => loadChesscomStats(scoutInput, false)}
+            onClick={() => loadChesscomStats(scoutInput)}
             disabled={!scoutInput.trim() || isLoadingStats}
             style={{ padding: "0.38rem 0.7rem", fontSize: "0.75rem", flexShrink: 0 }}
           >
@@ -453,10 +395,15 @@ export default function StatsPanel({
           </button>
         </div>
 
-        {statsError && <div style={{ fontSize: "0.75rem", color: "#f87171", marginBottom: 6 }}>{statsError}</div>}
+        {statsError && <div style={{ fontSize: "0.75rem", color: "#f87171", marginBottom: 6 }} role="alert">{statsError}</div>}
 
         {weaknessReport && (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
+            {!weaknessReport.weakestWhite.length && !weaknessReport.weakestBlack.length && (
+              <div style={{ fontSize: "0.76rem", color: "var(--text-dim)" }}>
+                Not enough recent games yet. An opening needs at least {weaknessReport.minGames} games to show up here.
+              </div>
+            )}
             {weaknessReport.weakestWhite?.length > 0 && (
               <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
                 <div style={{ fontSize: "0.69rem", fontWeight: 800, color: "#e5e7eb" }}>
@@ -481,7 +428,7 @@ export default function StatsPanel({
                         {item.openingName}
                       </div>
                       <div style={{ fontSize: "0.68rem", color: item.winRate < 45 ? "#f87171" : "var(--text-dim)" }}>
-                        {item.winRate}% Win ({item.wins}W–{item.losses}L)
+                        {item.winRate}% Win ({item.wins}W–{item.losses}L–{item.draws}D)
                         {item.variationDetail ? ` • ${item.variationDetail}` : ""}
                       </div>
                     </div>
@@ -522,7 +469,7 @@ export default function StatsPanel({
                         vs {item.openingName}
                       </div>
                       <div style={{ fontSize: "0.68rem", color: item.winRate < 45 ? "#f87171" : "var(--text-dim)" }}>
-                        {item.winRate}% Win ({item.wins}W–{item.losses}L)
+                        {item.winRate}% Win ({item.wins}W–{item.losses}L–{item.draws}D)
                         {item.variationDetail ? ` • ${item.variationDetail}` : ""}
                       </div>
                     </div>

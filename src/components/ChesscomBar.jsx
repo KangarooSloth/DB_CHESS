@@ -8,7 +8,8 @@ export default function ChesscomBar({
     <nav className="navbar">
       <div className="brand">
         <svg
-          xmlns="http://w3.org"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
           viewBox="0 0 64 64"
           width="32"
           height="32"
@@ -30,6 +31,8 @@ export default function ChesscomBar({
 
       <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
         <button
+          type="button"
+          aria-pressed={activeTab === "stats"}
           onClick={onToggleStats}
           title="My Account, Ratings & Opening Weaknesses"
           style={{
@@ -43,13 +46,15 @@ export default function ChesscomBar({
             border: "1px solid var(--border)",
           }}
         >
-          <span style={{ fontSize: "1rem" }}>📊</span>
+          <span aria-hidden="true" style={{ fontSize: "1rem" }}>📊</span>
           <span style={{ fontSize: "0.84rem" }}>
             {linkedUser ? linkedUser : "My Stats"}
           </span>
         </button>
 
         <button
+          type="button"
+          aria-pressed={activeTab === "settings"}
           onClick={onToggleSettings}
           title="Settings & Board Appearance"
           style={{
@@ -63,7 +68,7 @@ export default function ChesscomBar({
             border: "1px solid var(--border)",
           }}
         >
-          <span style={{ fontSize: "1.05rem" }}>⚙️</span>
+          <span aria-hidden="true" style={{ fontSize: "1.05rem" }}>⚙️</span>
           <span style={{ fontSize: "0.84rem" }}>Settings</span>
         </button>
       </div>

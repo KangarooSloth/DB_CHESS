@@ -1,4 +1,4 @@
-import { BOARD_THEMES, PIECE_STYLES } from "./BoardPanel";
+import { BOARD_THEMES, PIECE_STYLES } from "../lib/boardThemes";
 
 export default function CustomizePanel({
   pieceKey,
@@ -15,6 +15,9 @@ export default function CustomizePanel({
       <div className="customize-row">
         <span>Sound Effects</span>
         <button
+          type="button"
+          aria-label="Sound effects"
+          aria-pressed={soundEnabled}
           className={soundEnabled ? "btn-green" : ""}
           onClick={() => setSoundEnabled((s) => !s)}
           style={{ padding: "0.4rem 0.9rem", minWidth: 95 }}
@@ -23,7 +26,7 @@ export default function CustomizePanel({
         </button>
       </div>
 
-      <div className="customize-row">
+      <label className="customize-row">
         <span>Piece Style</span>
         <select
           value={pieceKey}
@@ -36,9 +39,9 @@ export default function CustomizePanel({
             </option>
           ))}
         </select>
-      </div>
+      </label>
 
-      <div className="customize-row">
+      <label className="customize-row">
         <span>Board Theme</span>
         <select
           value={themeKey}
@@ -51,9 +54,9 @@ export default function CustomizePanel({
             </option>
           ))}
         </select>
-      </div>
+      </label>
 
-      <div className="customize-row">
+      <label className="customize-row">
         <span>Piece Square Glow (From)</span>
         <input
           type="color"
@@ -61,9 +64,9 @@ export default function CustomizePanel({
           onChange={(e) => setCustomColors((c) => ({ ...c, fromSquare: e.target.value }))}
           style={{ width: 48, height: 30, padding: 2, cursor: "pointer" }}
         />
-      </div>
+      </label>
 
-      <div className="customize-row">
+      <label className="customize-row">
         <span>Destination Glow (To)</span>
         <input
           type="color"
@@ -71,9 +74,9 @@ export default function CustomizePanel({
           onChange={(e) => setCustomColors((c) => ({ ...c, toSquare: e.target.value }))}
           style={{ width: 48, height: 30, padding: 2, cursor: "pointer" }}
         />
-      </div>
+      </label>
 
-      <div className="customize-row">
+      <label className="customize-row">
         <span>Coach Arrow Color</span>
         <input
           type="color"
@@ -81,7 +84,7 @@ export default function CustomizePanel({
           onChange={(e) => setCustomColors((c) => ({ ...c, arrowColor: e.target.value }))}
           style={{ width: 48, height: 30, padding: 2, cursor: "pointer" }}
         />
-      </div>
+      </label>
     </div>
   );
 }

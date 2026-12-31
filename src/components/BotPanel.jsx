@@ -1,17 +1,6 @@
-export function getBotConfigFromElo(elo) {
-  const ratio = Math.max(0, Math.min(1, (elo - 200) / 2400));
-  const skill = Math.round(ratio * 20);
-  const depth = Math.max(1, Math.round(1 + ratio * 12));
-
-  let title = "Grandmaster";
-  if (elo < 600) title = "Beginner";
-  else if (elo < 1000) title = "Casual";
-  else if (elo < 1400) title = "Intermediate";
-  else if (elo < 1800) title = "Club Player";
-  else if (elo < 2200) title = "Master";
-
-  return { elo, skill, depth, title };
-}
+import { useState } from "react";
+import { getBotConfigFromElo } from "../lib/botConfig";
+import MoveList from "./MoveList";
 
 export default function BotPanel({
   botElo,
@@ -21,6 +10,8 @@ export default function BotPanel({
   playerSide,
   isBotGameActive,
   onStartBotGame,
+  onResign,
+  matchElo,
   botStatus,
   isBotThinking,
   movesData,
@@ -30,14 +21,8 @@ export default function BotPanel({
 }) {
   const botInfo = getBotConfigFromElo(botElo);
 
-  const pairs = [];
-  for (let i = 0; i < movesData.length; i += 2) {
-    pairs.push({
-      turn: Math.floor(i / 2) + 1,
-      white: movesData[i],
-      black: movesData[i + 1] || null,
-    });
-  }
+  // Asking twice prevents losing a game to a stray tap.
+  const [confirmingResign, setConfirmingResign] = useState(false);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
@@ -76,6 +61,7 @@ export default function BotPanel({
 
         <input
           type="range"
+          aria-label="Bot strength (Elo)"
           min={200}
           max={2600}
           step={50}
@@ -102,53 +88,69 @@ export default function BotPanel({
         <button
           type="button"
           className={`side-card ${sideMode === "w" ? "selected" : ""}`}
+          aria-pressed={sideMode === "w"}
           onClick={() => setSideMode("w")}
           disabled={isBotThinking}
         >
-          <span className="side-icon">♔</span>
+          <span className="side-icon" aria-hidden="true">♔</span>
           <span className="side-label">White</span>
         </button>
 
         <button
           type="button"
           className={`side-card ${sideMode === "random" ? "selected" : ""}`}
+          aria-pressed={sideMode === "random"}
           onClick={() => setSideMode("random")}
           disabled={isBotThinking}
         >
-          <span className="side-icon">♔♚</span>
+          <span className="side-icon" aria-hidden="true">♔♚</span>
           <span className="side-label">50 / 50</span>
         </button>
 
         <button
           type="button"
           className={`side-card ${sideMode === "b" ? "selected" : ""}`}
+          aria-pressed={sideMode === "b"}
           onClick={() => setSideMode("b")}
           disabled={isBotThinking}
         >
-          <span className="side-icon">♚</span>
+          <span className="side-icon" aria-hidden="true">♚</span>
           <span className="side-label">Black</span>
         </button>
       </div>
 
-      <button
-        className="btn-green"
-        onClick={onStartBotGame}
-        disabled={isBotThinking}
-        style={{
-          width: "100%",
-          padding: "0.65rem",
-          fontSize: "0.92rem",
-          marginBottom: "0.75rem",
-          boxShadow: "0 4px 14px rgba(105, 168, 50, 0.3)",
-        }}
-      >
-        {isBotGameActive ? "Restart Match" : "▶ Start Game"}
-      </button>
+      <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem" }}>
+        <button
+          type="button"
+          className="btn-green"
+          onClick={() => {
+            setConfirmingResign(false);
+            onStartBotGame();
+          }}
+          disabled={isBotThinking}
+          style={{ flex: 1, padding: "0.65rem", fontSize: "0.92rem" }}
+        >
+          {isBotGameActive ? "Restart Match" : "▶ Start Game"}
+        </button>
+        {isBotGameActive && (
+          <button
+            type="button"
+            className={confirmingResign ? "btn-danger" : ""}
+            onClick={() => {
+              if (confirmingResign) onResign();
+              setConfirmingResign(!confirmingResign);
+            }}
+            onBlur={() => setConfirmingResign(false)}
+          >
+            {confirmingResign ? "Confirm resign" : "Resign"}
+          </button>
+        )}
+      </div>
 
       <div className="coach-callout" style={{ marginBottom: "0.75rem", padding: "0.75rem 0.9rem" }}>
         <div className="coach-callout-tag">
           {isBotGameActive
-            ? `PLAYING AS ${playerSide === "w" ? "WHITE" : "BLACK"} • ${botElo} ELO`
+            ? `PLAYING AS ${playerSide === "w" ? "WHITE" : "BLACK"} • ${matchElo} ELO`
             : "READY TO PLAY"}
         </div>
         {detectedOpening && (
@@ -157,33 +159,11 @@ export default function BotPanel({
             <span style={{ fontWeight: 400, color: "var(--text-dim)" }}>{detectedOpening.tip}</span>
           </div>
         )}
-        <div className="coach-callout-msg" style={{ fontSize: "0.86rem" }}>{botStatus}</div>
+        <div className="coach-callout-msg" aria-live="polite" style={{ fontSize: "0.86rem" }}>{botStatus}</div>
       </div>
 
-      <div className="pairs-scroll">
-        {pairs.map((pair) => (
-          <div key={pair.turn} className="move-pair-row">
-            <span style={{ color: "var(--text-dim)", fontSize: "0.8rem" }}>{pair.turn}.</span>
-
-            <div
-              className={`move-chip ${currentPly === pair.white.ply ? "selected" : ""}`}
-              onClick={() => onSelectMove(pair.white.ply)}
-            >
-              <span>{pair.white.san}</span>
-            </div>
-
-            {pair.black ? (
-              <div
-                className={`move-chip ${currentPly === pair.black.ply ? "selected" : ""}`}
-                onClick={() => onSelectMove(pair.black.ply)}
-              >
-                <span>{pair.black.san}</span>
-              </div>
-            ) : (
-              <span />
-            )}
-          </div>
-        ))}
+      <div className="pairs-scroll" data-move-scroll>
+        <MoveList moves={movesData} currentPly={currentPly} onSelectMove={onSelectMove} />
       </div>
     </div>
   );

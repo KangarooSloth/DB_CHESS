@@ -7,7 +7,10 @@
   --text-dim: #94949e;
   --green: #69a832;
   --green-hover: #7bc13d;
-  --blue: #3b82f6;
+  /* Darker green so white button text is easy to read */
+  --green-button: #477a20;
+  --green-button-hover: #3b661a;
+  --blue: #2563eb;
   /* Dynamically size board to fill ~76% of screen height without scrolling */
   --board-size: clamp(360px, 74vh, 720px);
 }
@@ -22,7 +25,6 @@ body {
   background: var(--bg-page);
   color: var(--text-main);
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
 }
 
 .app-shell {
@@ -53,13 +55,6 @@ body {
   font-size: 1.2rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-}
-
-.nav-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
 }
 
 input, select {
@@ -104,29 +99,36 @@ button:disabled {
 }
 
 .btn-green {
-  background: var(--green);
+  background: var(--green-button);
   border-color: transparent;
   color: #fff;
 }
 
 .btn-green:hover:not(:disabled) {
-  background: var(--green-hover);
+  background: var(--green-button-hover);
+}
+
+.btn-danger,
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
+  color: #fff;
+}
+
+button:focus-visible,
+.elo-slider:focus-visible,
+[data-square] :focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
 }
 
 /* Main Stage: Giant Chessboard Centerpiece + Sleek Right Sidebar */
 .stage-grid {
   display: grid;
-  grid-template-columns: 1fr 400px;
+  grid-template-columns: minmax(0, 1fr) 400px;
   gap: 2.25rem;
   align-items: center;
   justify-items: center;
   flex: 1;
-}
-
-@media (max-width: 980px) {
-  .stage-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* Left Board Column (Centered & Dominant) */
@@ -173,8 +175,10 @@ button:disabled {
 }
 
 .board-box {
-  width: var(--board-size);
-  height: var(--board-size);
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  aspect-ratio: 1;
   border-radius: 10px;
   overflow: hidden;
   box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
@@ -262,6 +266,17 @@ button:disabled {
   padding-right: 0.25rem;
 }
 
+.move-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.move-number {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+
 .move-pair-row {
   display: grid;
   grid-template-columns: 42px 1fr 1fr;
@@ -276,8 +291,12 @@ button:disabled {
 }
 
 .move-chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  width: 100%;
+  background: transparent;
+  border: none;
+  font-size: inherit;
   gap: 0.4rem;
   padding: 0.3rem 0.55rem;
   border-radius: 6px;
@@ -286,25 +305,15 @@ button:disabled {
   transition: background 0.1s;
 }
 
-.move-chip:hover {
+.move-chip:hover:not(.selected) {
   background: rgba(255, 255, 255, 0.06);
 }
 
-.move-chip.selected {
+.move-chip.selected,
+.move-chip.selected:hover {
   background: rgba(59, 130, 246, 0.22);
   color: #93c5fd;
 }
-
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.dot-Best { background: #4ade80; }
-.dot-Inaccuracy { background: #facc15; }
-.dot-Mistake { background: #fb923c; }
-.dot-Blunder { background: #f87171; }
 
 /* Proper Spacing & Alignment for Customize Tab */
 .customize-group {
@@ -402,12 +411,8 @@ button:disabled {
   font-weight: 700;
 }
 
-/* Checkmate / Game Over Modal Overlay on Board */
-.board-box {
-  position: relative;
-}
-
-.gameover-overlay {
+/* Cards shown over the board: game over and promotion */
+.board-overlay {
   position: absolute;
   inset: 0;
   background: rgba(12, 12, 14, 0.78);
@@ -416,7 +421,8 @@ button:disabled {
   align-items: center;
   justify-content: center;
   z-index: 30;
-  padding: 1.5rem;
+  padding: 0.75rem;
+  overflow-y: auto;
   animation: fadeIn 0.25s ease;
 }
 
@@ -429,7 +435,8 @@ button:disabled {
   background: var(--bg-surface);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 16px;
-  padding: 1.75rem 1.5rem;
+  padding: 1.25rem;
+  margin: auto;
   width: 100%;
   max-width: 320px;
   text-align: center;
@@ -459,23 +466,6 @@ button:active:not(:disabled), .move-chip:active {
   }
 }
 
-/* Sleek Dark Scrollbars (Replaces Bulky White Browser Scrollbars) */
-.pairs-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.pairs-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.pairs-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-}
-
-.pairs-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.26);
-}
 /* Smooth, Modern Chessboard Arrows & Glowing Square Highlights */
 .board-box svg {
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
@@ -526,4 +516,126 @@ button:active:not(:disabled), .move-chip:active {
 
 .coach-callout {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-header button {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8rem;
+}
+
+.explore-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-left: 38px;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  font-size: 0.84rem;
+}
+
+.explore-banner button {
+  flex-shrink: 0;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+}
+
+.promotion-choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.promotion-choices button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.5rem 0.2rem;
+  font-size: 0.74rem;
+}
+
+.promotion-icon {
+  font-size: 1.9rem;
+  line-height: 1.1;
+}
+
+/* Tablets and phones: board on top, coach underneath */
+@media (max-width: 980px) {
+  .stage-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+    align-content: start;
+  }
+
+  .coach-panel {
+    height: auto;
+    max-width: 760px;
+  }
+
+  .coach-panel .pairs-scroll {
+    max-height: 320px;
+  }
+}
+
+@media (max-width: 600px) {
+  .app-shell {
+    padding: 0.75rem 0.75rem 1rem;
+  }
+
+  .navbar {
+    margin-bottom: 0.85rem;
+  }
+
+  .brand {
+    font-size: 1.05rem;
+  }
+
+  .board-and-bar {
+    gap: 0.4rem;
+  }
+
+  .eval-strip {
+    width: 22px;
+  }
+
+  .explore-banner {
+    margin-left: 0;
+  }
+
+  .transport-bar {
+    padding-left: 0;
+    gap: 0.35rem;
+  }
+
+  .coach-panel {
+    padding: 0.85rem;
+  }
+
+  /* Stops iPhones zooming in when a field is tapped */
+  input,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

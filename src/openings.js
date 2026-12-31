@@ -613,104 +613,85 @@ function getFenAfterMoves(moveList) {
   }
 }
 
-let DYNAMIC_BOOK = OPENING_BOOK.map((op) => ({
-  ...op,
-  posKey: getFenAfterMoves(op.moves),
-}));
+const BUILT_IN_POSITIONS = new Map();
+const BOOK_LINES = new Map(); // "e4 e5 Nf3" -> opening
+const BOOK_PREFIXES = new Set(); // every position reached on the way to a line
 
-if (typeof window !== "undefined") {
-  const letters = ["a", "b", "c", "d", "e"];
-  Promise.all(
-    letters.map((l) =>
-      fetch(`https://githubusercontent.com{l}.tsv`)
-        .then((r) => (r.ok ? r.text() : ""))
-        .catch(() => "")
-    )
-  ).then((files) => {
-    const extra = [];
-    for (const tsv of files) {
-      const lines = tsv.split("\n").slice(1);
-      for (const line of lines) {
-        const [, name, pgn] = line.split("\t");
-        if (!name || !pgn) continue;
-        const moves = pgn
-          .replace(/\d+\./g, "")
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
-        if (moves.length > 0 && moves.length <= 16) {
-          extra.push({
-            name: name.trim(),
-            moves,
-            tip: "Official ECO opening & variation.",
-            posKey: null,
-          });
-        }
-      }
-    }
-    if (extra.length > 0) {
-      DYNAMIC_BOOK = [...DYNAMIC_BOOK, ...extra];
-    }
-  });
+function addToBook(opening) {
+  const moves = opening.moves.map(cleanSan);
+  const key = moves.join(" ");
+  if (!BOOK_LINES.has(key)) BOOK_LINES.set(key, opening);
+  for (let i = 1; i <= moves.length; i++) {
+    BOOK_PREFIXES.add(moves.slice(0, i).join(" "));
+  }
 }
+
+for (const opening of OPENING_BOOK) {
+  addToBook(opening);
+  const posKey = getFenAfterMoves(opening.moves);
+  const known = BUILT_IN_POSITIONS.get(posKey);
+  if (posKey && (!known || opening.moves.length > known.moves.length)) {
+    BUILT_IN_POSITIONS.set(posKey, opening);
+  }
+}
+
+// Lichess's public-domain opening list (eco, name, pgn columns).
+const BOOK_URL = "https://raw.githubusercontent.com/lichess-org/chess-openings/master/";
+const BOOK_TIMEOUT = 5000;
+
+function addTsvToBook(tsv) {
+  for (const line of tsv.split(/\r?\n/).slice(1)) {
+    const [, name, pgn] = line.split("\t");
+    if (!name || !pgn) continue;
+    const moves = pgn.replace(/\d+\.+/g, "").trim().split(/\s+/).filter(Boolean);
+    if (moves.length > 0 && moves.length <= 16) {
+      addToBook({ name: name.trim(), moves, tip: "Official ECO opening & variation." });
+    }
+  }
+}
+
+// Resolves once the full book has loaded, or after a few seconds without it.
+export const openingBookReady =
+  typeof window === "undefined"
+    ? Promise.resolve()
+    : Promise.race([
+        Promise.all(
+          ["a", "b", "c", "d", "e"].map((volume) =>
+            fetch(`${BOOK_URL}${volume}.tsv`)
+              .then((res) => (res.ok ? res.text() : ""))
+              .then(addTsvToBook)
+              .catch(() => {})
+          )
+        ),
+        new Promise((resolve) => setTimeout(resolve, BOOK_TIMEOUT)),
+      ]);
 
 export function isBookPosition(sanHistory) {
   if (!sanHistory || sanHistory.length === 0 || sanHistory.length > 14) return false;
-  const cleanedPlayed = sanHistory.map(cleanSan);
-
-  for (const opening of DYNAMIC_BOOK) {
-    if (cleanedPlayed.length > opening.moves.length) continue;
-    let isPrefix = true;
-    for (let i = 0; i < cleanedPlayed.length; i++) {
-      if (cleanedPlayed[i] !== cleanSan(opening.moves[i])) {
-        isPrefix = false;
-        break;
-      }
-    }
-    if (isPrefix) return true;
-  }
-  return false;
+  return BOOK_PREFIXES.has(sanHistory.map(cleanSan).join(" "));
 }
 
 export function detectOpening(sanHistory, fullGameSanHistory = []) {
-  const sourceMoves =
-    sanHistory && sanHistory.length > 0 ? sanHistory : fullGameSanHistory;
-  if (!sourceMoves || sourceMoves.length === 0) return null;
+  const sourceMoves = sanHistory?.length ? sanHistory : fullGameSanHistory;
+  if (!sourceMoves?.length) return null;
 
-  const cleanedPlayed = sourceMoves.map(cleanSan);
+  const played = sourceMoves.slice(0, 16).map(cleanSan);
   let bestMatch = null;
-  let longestMatchCount = 0;
-
-  for (const opening of DYNAMIC_BOOK) {
-    if (cleanedPlayed.length < opening.moves.length) continue;
-
-    let isMatch = true;
-    for (let i = 0; i < opening.moves.length; i++) {
-      if (cleanedPlayed[i] !== cleanSan(opening.moves[i])) {
-        isMatch = false;
-        break;
-      }
-    }
-
-    if (isMatch && opening.moves.length > longestMatchCount) {
-      longestMatchCount = opening.moves.length;
-      bestMatch = opening;
-    }
+  for (let length = played.length; length > 0 && !bestMatch; length--) {
+    bestMatch = BOOK_LINES.get(played.slice(0, length).join(" ")) || null;
   }
 
-  if (!bestMatch || longestMatchCount <= 2) {
-    const checkSlice = cleanedPlayed.slice(0, 12);
+  // Few moves matched: the same position may be known by another move order.
+  if (!bestMatch || bestMatch.moves.length <= 2) {
     const chess = new Chess();
-    for (let idx = 0; idx < checkSlice.length; idx++) {
-      const m = chess.move(checkSlice[idx]);
-      if (!m) break;
-      const currentPosKey = chess.fen().split(" ").slice(0, 2).join(" ");
-      for (const opening of DYNAMIC_BOOK) {
-        if (opening.posKey === currentPosKey && opening.moves.length > longestMatchCount) {
-          longestMatchCount = opening.moves.length;
-          bestMatch = opening;
-        }
+    try {
+      for (const san of played.slice(0, 12)) {
+        chess.move(san);
+        const known = BUILT_IN_POSITIONS.get(chess.fen().split(" ").slice(0, 2).join(" "));
+        if (known && known.moves.length > (bestMatch?.moves.length || 0)) bestMatch = known;
       }
+    } catch {
+      // Not a game from the normal starting position.
     }
   }
 

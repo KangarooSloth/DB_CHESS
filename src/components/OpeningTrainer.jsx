@@ -97,6 +97,7 @@ export default function OpeningTrainer({
               <button
                 key={r.key}
                 type="button"
+                aria-pressed={drillRole === r.key}
                 onClick={() => {
                   setDrillRole(r.key);
                   setSelectedOpening("");
@@ -124,6 +125,7 @@ export default function OpeningTrainer({
               <button
                 key={m.key}
                 type="button"
+                aria-pressed={drillSupport === m.key}
                 onClick={() => setDrillSupport(m.key)}
                 style={{
                   padding: "0.38rem 0.25rem",
@@ -147,6 +149,7 @@ export default function OpeningTrainer({
             </div>
             <input
               type="range"
+              aria-label="Drill difficulty (Elo)"
               min={400}
               max={2400}
               step={100}
@@ -163,6 +166,7 @@ export default function OpeningTrainer({
           </div>
 
           <select
+            aria-label="Opening"
             value={selectedOpening}
             onChange={(e) => {
               const val = e.target.value;
@@ -190,6 +194,7 @@ export default function OpeningTrainer({
       {chosenObj && variationsList.length > 0 && (
         <div style={{ display: "flex", gap: "0.4rem", width: "100%" }}>
           <select
+            aria-label="Variation"
             value={selectedVariation}
             onChange={(e) => {
               setSelectedVariation(e.target.value);
@@ -267,7 +272,7 @@ export default function OpeningTrainer({
           <div style={{ height: 5, background: "rgba(255,255,255,0.1)", borderRadius: 99, overflow: "hidden", marginBottom: 8 }}>
             <div style={{ width: `${progressPct}%`, height: "100%", background: "var(--green)", transition: "width 0.3s ease" }} />
           </div>
-          <div className="coach-callout-msg" style={{ fontSize: "0.86rem" }}>{drillMessage}</div>
+          <div className="coach-callout-msg" aria-live="polite" style={{ fontSize: "0.86rem" }}>{drillMessage}</div>
           {drillWhy && (
             <div
               style={{
