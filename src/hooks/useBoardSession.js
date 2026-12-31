@@ -25,9 +25,13 @@ export function useBoardSession() {
     setCurrentPly(ply);
   }, []);
 
+  // Accepts new moves, or a function of the current ones.
   const updateMoves = useCallback((id, moves) => {
     if (idRef.current !== id) return;
-    setSession((prev) => ({ ...prev, moves }));
+    setSession((prev) => ({
+      ...prev,
+      moves: typeof moves === "function" ? moves(prev.moves) : moves,
+    }));
   }, []);
 
   return {

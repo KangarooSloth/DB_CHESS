@@ -2,17 +2,20 @@ import { useCallback, useEffect, useState } from "react";
 import BoardPanel from "./components/BoardPanel";
 import BotPanel from "./components/BotPanel";
 import ChesscomBar from "./components/ChesscomBar";
+import CoachPanel from "./components/CoachPanel";
 import CustomizePanel from "./components/CustomizePanel";
 import MoveTable from "./components/MoveTable";
 import OpeningTrainer from "./components/OpeningTrainer";
 import StatsPanel from "./components/StatsPanel";
 import { useBoardSession } from "./hooks/useBoardSession";
 import { useBotGame } from "./hooks/useBotGame";
+import { useCoach } from "./hooks/useCoach";
 import { useEngine } from "./hooks/useEngine";
 import { useExplore } from "./hooks/useExplore";
 import { useGameReview } from "./hooks/useGameReview";
 import { useOpeningDrill } from "./hooks/useOpeningDrill";
 import { usePersistentState } from "./hooks/usePersistentState";
+import { usePractice } from "./hooks/usePractice";
 import { useProfileSync } from "./hooks/useProfileSync";
 import { BOARD_THEMES } from "./lib/boardThemes";
 import { hexToRgba } from "./lib/chessUtils";
@@ -21,8 +24,9 @@ import { playChessSound } from "./sounds";
 
 const TABS = [
   { key: "bot", label: "Play Bot" },
-  { key: "review", label: "Game Review" },
+  { key: "review", label: "Review" },
   { key: "openings", label: "Openings" },
+  { key: "coach", label: "Coach" },
 ];
 
 const DEFAULT_SETTINGS = {
@@ -85,10 +89,15 @@ export default function App() {
     onLineComplete: account.addStreak,
   });
   const { activeDrill } = drill;
+  // Typing in the review tab's search box shouldn't switch whose games are coached.
+  const [coachUsername, setCoachUsername] = usePersistentState("kangaroo_chess_coach_user", "");
+  const coach = useCoach({ evaluate, username: profile?.chessUsername || coachUsername });
+  const practice = usePractice({ board, evaluate, soundEnabled, onSolved: coach.markSolved });
 
   // What a move on the board means right now.
   let boardMode = "review";
   if (activeDrill) boardMode = "drill";
+  else if (practice.puzzle) boardMode = "practice";
   else if (activeTab === "bot" || (bot.isActive && activeTab !== "review")) boardMode = "bot";
 
   const { fetchGames } = review;
@@ -132,7 +141,9 @@ export default function App() {
   const switchTab = (tab) => {
     if (tab === activeTab) return;
     leaveCurrentView();
-    if (tab === "bot" || tab === "review") drill.stop();
+    // Settings and stats open on top of whatever is on the board.
+    if (tab === "bot" || tab === "review" || tab === "coach") drill.stop();
+    if (tab === "bot" || tab === "review" || tab === "openings") practice.stop();
     setActiveTab(tab);
   };
 
@@ -167,8 +178,19 @@ export default function App() {
     setPlayersInfo(null);
   };
 
+  const handlePractice = (mistakes) => {
+    leaveCurrentView();
+    drill.stop();
+    if (!practice.start(mistakes, coach.solved)) return;
+    window.scrollTo({ top: 0 }); // On phones the board is above the coach.
+    setSelectedGameId("");
+    setPlayersInfo(null);
+  };
+
   const displayedFen = explore.line?.fen || fens[currentPly];
-  const canMove = !review.isAnalyzing && (boardMode !== "bot" || bot.canMove);
+  let canMove = !review.isAnalyzing;
+  if (boardMode === "bot") canMove = canMove && bot.canMove;
+  if (boardMode === "practice") canMove = practice.canMove;
 
   const handleMove = (move) => {
     setIsPlaying(false);
@@ -176,6 +198,7 @@ export default function App() {
     if (boardMode === "bot") return bot.playerMove(move);
     if (!move) return false;
     if (boardMode === "drill") return drill.playerMove(move);
+    if (boardMode === "practice") return practice.playerMove(move);
     return explore.move(displayedFen, move);
   };
 
@@ -185,7 +208,7 @@ export default function App() {
     activeTab === "review" && playersInfo?.pgnOpening ? playersInfo.pgnOpening : bookMatch;
 
   const lastEval = moves.slice(0, currentPly).findLast((m) => typeof m.rawEval === "number");
-  const evalWhite = explore.line?.evalWhite ?? lastEval?.rawEval ?? START_EVAL;
+  const evalWhite = explore.line?.evalWhite ?? practice.evalWhite ?? lastEval?.rawEval ?? START_EVAL;
 
   let bestMove = "";
   if (boardMode === "review") {
@@ -199,10 +222,14 @@ export default function App() {
         [glow[1]]: squareGlow(customColors.toSquare, 0.6),
       }
     : {};
-  const arrow = drill.hintMove || suggestion;
+  if (practice.hintSquare) {
+    highlightSquares[practice.hintSquare] = squareGlow(customColors.fromSquare, 0.55);
+  }
+  const arrow = drill.hintMove || practice.answer || suggestion;
 
   let orientation = playersInfo?.reviewOrientation || null;
   if (activeDrill) orientation = activeDrill.side === "w" ? "white" : "black";
+  else if (practice.puzzle) orientation = practice.puzzle.color === "w" ? "white" : "black";
   else if (boardMode === "bot") orientation = bot.playerSide === "w" ? "white" : "black";
 
   const handleThemeChange = (themeKey) => {
@@ -341,6 +368,15 @@ export default function App() {
               status={review.status}
               playersInfo={playersInfo}
               detectedOpening={detectedOpening}
+            />
+          )}
+
+          {activeTab === "coach" && (
+            <CoachPanel
+              coach={coach}
+              practice={practice}
+              onSetUsername={setCoachUsername}
+              onPractice={handlePractice}
             />
           )}
 

@@ -709,7 +709,7 @@ const PIECE_NAMES = {
 
 export function formatSanReadable(sanMove) {
   if (!sanMove) return "";
-  const clean = String(sanMove).replace(/[+#?!]/g, "");
+  const [clean, promotion] = String(sanMove).replace(/[+#?!]/g, "").split("=");
   if (clean === "O-O") return "Castle Kingside";
   if (clean === "O-O-O") return "Castle Queenside";
 
@@ -719,7 +719,8 @@ export function formatSanReadable(sanMove) {
   const isCapture = clean.includes("x");
   const destSquare = clean.slice(-2).toUpperCase();
 
-  return isCapture ? `${pieceWord} takes on ${destSquare}` : `${pieceWord} to ${destSquare}`;
+  const text = isCapture ? `${pieceWord} takes on ${destSquare}` : `${pieceWord} to ${destSquare}`;
+  return promotion ? `${text}, becoming a ${PIECE_NAMES[promotion.toLowerCase()]}` : text;
 }
 
 export function describeMove(fen, sanMove) {

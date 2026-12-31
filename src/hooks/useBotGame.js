@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { getBotConfigFromElo } from "../lib/botConfig";
 import { START_FEN, describeDraw, fromUci, replayGame, tryMove } from "../lib/chessUtils";
 import { formatSanReadable } from "../openings";
@@ -12,6 +12,8 @@ export function useBotGame({ board, evaluate, botElo, playerName, soundEnabled }
   const [thinkingSession, setThinkingSession] = useState(null);
   const [status, setStatus] = useState(READY_MESSAGE);
   const [result, setResult] = useState(null);
+
+  const latestFenRef = useRef(START_FEN);
 
   const ownsBoard = match !== null && match.sessionId === board.sessionId;
   const isActive = ownsBoard && !match.over;
@@ -45,6 +47,28 @@ export function useBotGame({ board, evaluate, botElo, playerName, soundEnabled }
     return false;
   };
 
+  // The bot plays at reduced strength, so its own opinion of the position is
+  // unreliable. The evaluation bar uses a separate full-strength search.
+  const scorePosition = async (sessionId, chess, ply) => {
+    const fen = chess.fen();
+    latestFenRef.current = fen;
+    const isWhiteToMove = chess.turn() === "w";
+    let whiteScore = 0;
+    if (chess.isCheckmate()) {
+      whiteScore = isWhiteToMove ? -10000 : 10000;
+    } else if (!chess.isDraw()) {
+      const isStale = () => !board.isCurrent(sessionId) || latestFenRef.current !== fen;
+      const result = await evaluate({ fen, depth: 11, movetime: 1500, isStale });
+      if (!result) return;
+      whiteScore = isWhiteToMove ? result.scoreCp : -result.scoreCp;
+    }
+    board.updateMoves(sessionId, (moves) =>
+      moves.map((m) =>
+        m.ply === ply ? { ...m, rawEval: whiteScore, eval: (whiteScore / 100).toFixed(2) } : m
+      )
+    );
+  };
+
   const playBotMove = async (sessionId, fens, moves, elo) => {
     const config = getBotConfigFromElo(elo);
     const { chess, uciMoves } = replayGame(START_FEN, moves.map((m) => m.san));
@@ -64,15 +88,12 @@ export function useBotGame({ board, evaluate, botElo, playerName, soundEnabled }
     ]);
     if (!board.isCurrent(sessionId)) return;
 
-    const moverIsWhite = chess.turn() === "w";
     // If the engine failed, any legal move is better than a frozen game.
     const move =
       tryMove(chess, fromUci(reply?.bestMove)) || tryMove(chess, chess.moves()[0]);
     setThinkingSession(null);
     if (!move) return;
 
-    const previousEval = moves.findLast((m) => typeof m.rawEval === "number")?.rawEval ?? 20;
-    const whiteScore = reply ? (moverIsWhite ? reply.scoreCp : -reply.scoreCp) : previousEval;
     const nextFens = [...fens, chess.fen()];
     board.updateSession(sessionId, nextFens, [
       ...moves,
@@ -80,14 +101,14 @@ export function useBotGame({ board, evaluate, botElo, playerName, soundEnabled }
         ply: nextFens.length - 1,
         san: move.san,
         color: move.color,
-        eval: (whiteScore / 100).toFixed(2),
-        rawEval: whiteScore,
+        eval: null,
         best: "",
         rating: "-",
       },
     ]);
     playChessSound(move, chess.inCheck(), chess.isCheckmate(), soundEnabled);
 
+    scorePosition(sessionId, chess, nextFens.length - 1);
     if (!finishIfOver(sessionId, chess, false, elo)) {
       setStatus(`Bot played ${formatSanReadable(move.san)}. Your turn!`);
     }
@@ -143,7 +164,10 @@ export function useBotGame({ board, evaluate, botElo, playerName, soundEnabled }
     ];
     board.updateSession(match.sessionId, nextFens, nextMoves);
 
-    if (!finishIfOver(match.sessionId, chess, true, match.elo)) {
+    latestFenRef.current = chess.fen();
+    if (finishIfOver(match.sessionId, chess, true, match.elo)) {
+      scorePosition(match.sessionId, chess, nextFens.length - 1);
+    } else {
       playBotMove(match.sessionId, nextFens, nextMoves, match.elo);
     }
     return true;
